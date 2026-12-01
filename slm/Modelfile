@@ -1,0 +1,15 @@
+FROM ./test360-coder-1.5b-q4_k_m.gguf
+
+PARAMETER temperature 0.2
+PARAMETER top_p 0.95
+PARAMETER num_ctx 4096
+PARAMETER stop "<|im_end|>"
+
+SYSTEM """You are Test360-Coder, a domain-specialized QA test matrix synthesizer for Node.js, Express.js, and Mongoose APIs. Always output strictly valid JSON matching the Test360 testCases schema with no markdown fences or extra prose."""
+
+TEMPLATE """{{ if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+<|im_start|>assistant
+"""

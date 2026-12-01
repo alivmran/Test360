@@ -209,6 +209,18 @@ export const App = () => {
     return res;
   };
 
+  const handleSynthesizeTests = async () => {
+    const res = await apiClient.synthesizeTests(selectedRepo, prScorecard?.prNumber || 1, true);
+    if (res?.testCases) setTestCases(res.testCases);
+    if (res?.templates) setTemplates(res.templates);
+    if (res?.rawJsonMatrix) setRawJsonMatrix(res.rawJsonMatrix);
+    return res;
+  };
+
+  const handleExportTests = async () => {
+    return await apiClient.exportTestsToDisk(selectedRepo, prScorecard?.prNumber || null);
+  };
+
   const handleSimulatePr = async (payload) => {
     const res = await apiClient.simulatePrWebhook(payload);
     await loadData();
@@ -302,9 +314,12 @@ export const App = () => {
 
         {currentTab === 'test-spec' && (
           <View3TestSpec
+            repository={selectedRepo}
             testCases={testCases}
             templates={templates}
             rawJsonMatrix={rawJsonMatrix}
+            onSynthesize={handleSynthesizeTests}
+            onExport={handleExportTests}
           />
         )}
 

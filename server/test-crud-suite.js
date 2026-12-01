@@ -1,4 +1,5 @@
 import http from 'http';
+import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
@@ -475,6 +476,56 @@ async function runCrudVerification() {
       allEnvKeys.includes('JWT_SECRET') || allEnvKeys.includes('ORDER_TIMEOUT_MS'),
       'Extracted process.env keys via AST visitor'
     );
+
+    console.log('\n====================================================');
+    console.log(' [8] TESTING BVA FUZZER, SLM SYNTHESIS & COMPILER');
+    console.log('====================================================');
+    // 8.1 Check Ollama SLM status endpoint
+    const slmStatusRes = await fetch(`${baseUrl}/test-specs/slm-status`);
+    const slmStatusData = await slmStatusRes.json();
+    assert(slmStatusRes.status === 200, 'SLM status endpoint returns 200');
+    assert(typeof slmStatusData.online === 'boolean', 'SLM status reports online boolean');
+    assert(Boolean(slmStatusData.configuredModel), 'SLM status reports configured model');
+
+    // 8.2 Synthesize tests from scanned AST graph (BVA/EP + SLM fallback + Template Compiler)
+    const synthRes = await fetch(`${baseUrl}/test-specs/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository: diskRepoName, prNumber: 1, useLiveSlm: false }),
+    });
+    const synthData = await synthRes.json();
+    assert(synthRes.status === 200, 'Synthesize from AST returns 200');
+    assert(synthData.stats?.routesAnalyzed === 4, 'Synthesized tests across all 4 scanned routes');
+    assert(synthData.stats?.totalCasesGenerated >= 8, 'Generated >= 8 BVA + SLM test cases');
+    assert(
+      synthData.templates?.supertestApi?.includes('/api/orders'),
+      'Compiled Supertest template targets real /api/orders route'
+    );
+    assert(
+      synthData.templates?.supertestApi?.includes('MongoMemoryServer'),
+      'Compiled Supertest template wires mongodb-memory-server lifecycle'
+    );
+    assert(
+      synthData.templates?.jestUnit?.includes('Tier 1 — Unit Suite'),
+      'Compiled Jest unit suite generated'
+    );
+
+    // 8.3 Export compiled test suites to disk & verify written files
+    const exportRes = await fetch(`${baseUrl}/test-specs/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository: diskRepoName, prNumber: 1 }),
+    });
+    const exportData = await exportRes.json();
+    assert(exportRes.status === 200, 'Export suites to disk returns 200');
+    assert(Array.isArray(exportData.files) && exportData.files.length === 4, 'Exported all 4 tier test files to disk');
+    assert(fs.existsSync(exportData.files[0]), 'Exported Jest unit test file exists on disk');
+
+    // Clean up exported test files inside fixture so git stays clean
+    const generatedDir = path.join(fixturePath, 'tests');
+    if (fs.existsSync(generatedDir)) {
+      fs.rmSync(generatedDir, { recursive: true, force: true });
+    }
 
     // Clean up disk repo
     await fetch(`${baseUrl}/repositories/${diskOwner}/${diskBase}`, { method: 'DELETE' });

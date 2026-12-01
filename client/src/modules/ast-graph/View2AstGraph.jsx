@@ -42,19 +42,23 @@ export const View2AstGraph = ({ nodesData = [], edgesData = [] }) => {
   // Define Flow Nodes dynamically based on layers
   const initialNodes = useMemo(() => {
     const layerPositions = {
-      routes: { x: 40, yStart: 50, yStep: 140 },
-      middlewares: { x: 300, yStart: 100, yStep: 140 },
-      controllers: { x: 560, yStart: 50, yStep: 140 },
-      services: { x: 820, yStart: 70, yStep: 140 },
-      models: { x: 1080, yStart: 40, yStep: 130 },
+      entry: { x: 40, yStart: 50, yStep: 140 },
+      routes: { x: 300, yStart: 50, yStep: 140 },
+      middlewares: { x: 560, yStart: 100, yStep: 140 },
+      controllers: { x: 820, yStart: 50, yStep: 140 },
+      services: { x: 1080, yStart: 70, yStep: 140 },
+      models: { x: 1340, yStart: 40, yStep: 130 },
+      shared: { x: 1600, yStart: 60, yStep: 130 },
     };
 
     const counters = {
+      entry: 0,
       routes: 0,
       middlewares: 0,
       controllers: 0,
       services: 0,
       models: 0,
+      shared: 0,
     };
 
     const filtered = (nodesData || []).filter((node) => {

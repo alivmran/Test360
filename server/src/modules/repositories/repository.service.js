@@ -6,6 +6,7 @@ import { AstService } from '../ast-analysis/ast.service.js';
 import { AstCallGraph } from '../ast-analysis/ast.model.js';
 import { PullRequestRun } from '../pull-requests/pr-run.model.js';
 import { TestMatrix } from '../test-synthesis/test-spec.model.js';
+import { TestSpecService } from '../test-synthesis/test-spec.service.js';
 import { SandboxRun } from '../docker-sandbox/sandbox.model.js';
 import { MutationReport } from '../mutation-testing/mutation.model.js';
 import { IngestionService } from '../ingestion/ingestion.service.js';
@@ -171,182 +172,185 @@ export class RepositoryService {
         modelsDir: conventions?.modelsDir || 'src/models',
       },
       summary: {
-        routesCount: 4,
-        controllersCount: 2,
-        modelsCount: 2,
-        servicesCount: 1,
+        routesCount: 0,
+        controllersCount: 0,
+        modelsCount: 0,
+        servicesCount: 0,
       },
     });
 
-    // Auto-provision initial baseline AST Call Graph for this attached repo
-    await AstCallGraph.findOneAndUpdate(
-      { repository: resolvedFullName },
-      {
-        repository: resolvedFullName,
-        commitSha: 'init-c1029a8',
-        layers: ['routes', 'middlewares', 'controllers', 'services', 'models'],
-        nodes: [
-          {
-            id: 'routes-main',
-            label: `${resolvedRepoName}Routes.ts`,
-            layer: 'routes',
-            category: 'MODIFIED_IN_PR',
-            filePath: `${newRepo.conventions.routesDir}/${resolvedRepoName}Routes.ts`,
-            exports: ['router'],
-            imports: ['validatePayload', `${resolvedRepoName}Controller`],
-            httpEndpoints: [
-              { verb: 'POST', path: `/api/${resolvedRepoName}/create`, handlerName: 'createItem' },
-              { verb: 'GET', path: `/api/${resolvedRepoName}/:id`, handlerName: 'getItemById' },
+    // 1. Immediately attempt real AST scan (localPath if provided, otherwise remote GitHub API in memory)
+    let initialScan = null;
+    try {
+      initialScan = await this.scanRepository(resolvedFullName, newRepo.localPath || null);
+    } catch {
+      // Fall back to baseline provisioning below for offline/synthetic repos
+    }
+
+    // 2. If real scan did not produce an AST graph, provision minimal baseline
+    const existingGraph = await AstCallGraph.findOne({ repository: resolvedFullName });
+    if (!existingGraph) {
+      await AstCallGraph.findOneAndUpdate(
+        { repository: resolvedFullName },
+        {
+          repository: resolvedFullName,
+          commitSha: 'init-' + crypto.randomBytes(4).toString('hex'),
+          layers: ['routes', 'middlewares', 'controllers', 'services', 'models'],
+          nodes: [
+            {
+              id: 'routes-main',
+              label: `${resolvedRepoName}Routes.ts`,
+              layer: 'routes',
+              category: 'MODIFIED_IN_PR',
+              filePath: `${newRepo.conventions.routesDir}/${resolvedRepoName}Routes.ts`,
+              exports: ['router'],
+              imports: ['validatePayload', `${resolvedRepoName}Controller`],
+              httpEndpoints: [
+                { verb: 'POST', path: `/api/${resolvedRepoName}/create`, handlerName: 'createItem' },
+                { verb: 'GET', path: `/api/${resolvedRepoName}/:id`, handlerName: 'getItemById' },
+              ],
+            },
+            {
+              id: 'middlewares-auth',
+              label: 'authMiddleware.ts',
+              layer: 'middlewares',
+              category: 'IN_BLAST_RADIUS',
+              filePath: 'src/middlewares/authMiddleware.ts',
+              exports: ['verifyToken'],
+              imports: [],
+            },
+            {
+              id: 'controllers-main',
+              label: `${resolvedRepoName}Controller.ts`,
+              layer: 'controllers',
+              category: 'MODIFIED_IN_PR',
+              filePath: `${newRepo.conventions.controllersDir}/${resolvedRepoName}Controller.ts`,
+              exports: ['createItem', 'getItemById'],
+              imports: [`${resolvedRepoName}Service`, `${resolvedRepoName}Model`],
+            },
+            {
+              id: 'services-main',
+              label: `${resolvedRepoName}Service.ts`,
+              layer: 'services',
+              category: 'IN_BLAST_RADIUS',
+              filePath: `${newRepo.conventions.servicesDir}/${resolvedRepoName}Service.ts`,
+              exports: [`process${resolvedRepoName}`],
+              imports: [`${resolvedRepoName}Model`],
+            },
+            {
+              id: 'models-main',
+              label: `${resolvedRepoName}.ts`,
+              layer: 'models',
+              category: 'IN_BLAST_RADIUS',
+              filePath: `${newRepo.conventions.modelsDir}/${resolvedRepoName}.ts`,
+              exports: [`${resolvedRepoName}Model`],
+              imports: [],
+            },
+          ],
+          edges: [
+            { id: 'e1', source: 'routes-main', target: 'controllers-main', animated: true },
+            { id: 'e2', source: 'routes-main', target: 'middlewares-auth', animated: true },
+            { id: 'e3', source: 'controllers-main', target: 'services-main', animated: true },
+            { id: 'e4', source: 'services-main', target: 'models-main', animated: true },
+          ],
+          summary: {
+            totalFilesTraversed: 5,
+            routesImpacted: 2,
+            modifiedFiles: [`${newRepo.conventions.controllersDir}/${resolvedRepoName}Controller.ts`],
+            blastRadiusFiles: [
+              `${newRepo.conventions.routesDir}/${resolvedRepoName}Routes.ts`,
+              `${newRepo.conventions.modelsDir}/${resolvedRepoName}.ts`,
             ],
           },
-          {
-            id: 'middlewares-auth',
-            label: 'authMiddleware.ts',
-            layer: 'middlewares',
-            category: 'IN_BLAST_RADIUS',
-            filePath: 'src/middlewares/authMiddleware.ts',
-            exports: ['verifyToken'],
-            imports: [],
-          },
-          {
-            id: 'controllers-main',
-            label: `${resolvedRepoName}Controller.ts`,
-            layer: 'controllers',
-            category: 'MODIFIED_IN_PR',
-            filePath: `${newRepo.conventions.controllersDir}/${resolvedRepoName}Controller.ts`,
-            exports: ['createItem', 'getItemById'],
-            imports: [`${resolvedRepoName}Service`, `${resolvedRepoName}Model`],
-          },
-          {
-            id: 'services-main',
-            label: `${resolvedRepoName}Service.ts`,
-            layer: 'services',
-            category: 'IN_BLAST_RADIUS',
-            filePath: `${newRepo.conventions.servicesDir}/${resolvedRepoName}Service.ts`,
-            exports: [`process${resolvedRepoName}`],
-            imports: [`${resolvedRepoName}Model`],
-          },
-          {
-            id: 'models-main',
-            label: `${resolvedRepoName}.ts`,
-            layer: 'models',
-            category: 'IN_BLAST_RADIUS',
-            filePath: `${newRepo.conventions.modelsDir}/${resolvedRepoName}.ts`,
-            exports: [`${resolvedRepoName}Model`],
-            imports: [],
-          },
-        ],
-        edges: [
-          { id: 'e1', source: 'routes-main', target: 'controllers-main', animated: true },
-          { id: 'e2', source: 'routes-main', target: 'middlewares-auth', animated: true },
-          { id: 'e3', source: 'controllers-main', target: 'services-main', animated: true },
-          { id: 'e4', source: 'services-main', target: 'models-main', animated: true },
-        ],
-        summary: {
-          totalFilesTraversed: 5,
-          routesImpacted: 2,
-          modifiedFiles: [`${newRepo.conventions.controllersDir}/${resolvedRepoName}Controller.ts`],
-          blastRadiusFiles: [
-            `${newRepo.conventions.routesDir}/${resolvedRepoName}Routes.ts`,
-            `${newRepo.conventions.modelsDir}/${resolvedRepoName}.ts`,
-          ],
         },
-      },
-      { upsert: true }
-    ).catch(() => {});
+        { upsert: true }
+      ).catch(() => {});
+    }
 
-    // Auto-provision initial baseline Pull Request Run for this attached repo
+    // 3. Provision honest initial PR Run (queued/pending — no fake passed numbers before execution)
+    const latestGraph = await AstCallGraph.findOne({ repository: resolvedFullName }).sort({ updatedAt: -1 });
+    const routesCount = latestGraph?.summary?.totalEndpoints ?? latestGraph?.summary?.routesImpacted ?? 0;
+    const filesCount = latestGraph?.summary?.totalFilesTraversed ?? latestGraph?.nodes?.length ?? 0;
+
     await PullRequestRun.findOneAndUpdate(
       { repository: resolvedFullName, prNumber: 1 },
       {
         repository: resolvedFullName,
         prNumber: 1,
-        prTitle: `feat: initial test synthesis baseline for ${resolvedRepoName}`,
-        branch: 'main',
-        baseBranch: 'main',
-        commitSha: 'init-c1029a8',
+        prTitle: `Initial repository analysis for ${resolvedRepoName}`,
+        branch: newRepo.defaultBranch || 'main',
+        baseBranch: newRepo.defaultBranch || 'main',
+        commitSha: latestGraph?.commitSha || 'init-scan',
         author: resolvedOwner,
-        status: 'passed',
-        totalDurationMs: 38200,
-        webhookLatencyMs: 38,
+        status: 'queued',
+        totalDurationMs: 0,
+        webhookLatencyMs: 0,
         tiers: {
-          unit: { passed: 8, total: 8, status: 'passed', duration: '2.1s', details: 'All functions pass unit checks.' },
-          api: { passed: 6, total: 6, status: 'passed', duration: '9.4s', details: 'Express route integration tests passed.' },
-          uiSmoke: { passed: 2, total: 2, status: 'passed', duration: '6.5s', details: 'Smoke check passed.' },
-          load: { status: 'passed', duration: '10.0s', p90: 28, p95: 45, p99: 80, connections: 100 },
+          unit: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet. Sandbox execution runs on PR events (FYP-II).' },
+          api: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Tests synthesized and ready. Click Tests tab to inspect or export.' },
+          uiSmoke: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet (FYP-II Playwright runner).' },
+          load: { status: 'pending', duration: '—', p90: 0, p95: 0, p99: 0, connections: 0, details: 'Not executed yet (FYP-II Autocannon runner).' },
         },
         blastRadius: {
-          routesImpacted: 2,
-          filesTraversed: 5,
-          modifiedFiles: [`${newRepo.conventions.controllersDir}/${resolvedRepoName}Controller.ts`],
-          affectedFiles: [`${newRepo.conventions.routesDir}/${resolvedRepoName}Routes.ts`],
+          routesImpacted: routesCount,
+          filesTraversed: filesCount,
+          modifiedFiles: latestGraph?.summary?.modifiedFiles || [],
+          affectedFiles: latestGraph?.summary?.blastRadiusFiles || [],
           skippedFiles: [],
         },
-        mutationScore: { score: 92.0, killed: 12, survived: 1, sampled: 13 },
-        latency: { p90: 28, p95: 45, p99: 80 },
+        mutationScore: { score: 0, killed: 0, survived: 0, sampled: 0 },
+        latency: { p90: 0, p95: 0, p99: 0 },
       },
       { upsert: true }
     ).catch(() => {});
 
-    // Auto-provision initial Test Matrix for this attached repo
-    await TestMatrix.findOneAndUpdate(
-      { repository: resolvedFullName, prNumber: 1 },
-      {
-        repository: resolvedFullName,
-        prNumber: 1,
-        testCases: [
-          {
-            id: 'TC-01',
-            generator: 'BVA/EP Fuzzer',
-            targetRoute: `POST /api/${resolvedRepoName}/create`,
-            httpVerb: 'POST',
-            partitionRule: 'Boundary min: missing required payload fields',
-            payload: {},
-            expectedStatus: 400,
-            zodValidation: 'VALIDATED',
-            executionTier: 'API',
-            rationale: 'Validates that empty request payloads are rejected with 400 Bad Request.',
-          },
-          {
-            id: 'TC-02',
-            generator: 'Test360-Coder 1.5B (QLoRA)',
-            targetRoute: `POST /api/${resolvedRepoName}/create`,
-            httpVerb: 'POST',
-            partitionRule: 'Equivalence valid: Standard payload creation',
-            payload: { name: 'Sample Item', active: true },
-            expectedStatus: 201,
-            zodValidation: 'VALIDATED',
-            executionTier: 'API',
-            rationale: 'Validates standard resource creation.',
-          },
-        ],
-        rawJsonMatrix: JSON.stringify(
-          {
-            $schema: 'https://test360.ai/schemas/test-matrix-v1.json',
-            metadata: {
-              repository: resolvedFullName,
-              prNumber: 1,
-              engine: 'Test360-Coder-1.5B-QLoRA',
+    // 4. Ensure a TestMatrix exists even if the repo had zero detectable routes
+    const existingMatrix = await TestMatrix.findOne({ repository: resolvedFullName });
+    if (!existingMatrix) {
+      await TestMatrix.findOneAndUpdate(
+        { repository: resolvedFullName, prNumber: 1 },
+        {
+          repository: resolvedFullName,
+          prNumber: 1,
+          testCases: [
+            {
+              id: 'TC-01',
+              generator: 'BVA/EP Fuzzer',
+              targetRoute: `POST /api/${resolvedRepoName}/create`,
+              httpVerb: 'POST',
+              partitionRule: 'Boundary min: missing required payload fields',
+              payload: {},
+              expectedStatus: 400,
+              zodValidation: 'VALIDATED',
+              executionTier: 'API',
+              rationale: 'Validates that empty request payloads are rejected with 400 Bad Request.',
             },
-            routes: [
-              {
-                endpoint: `/api/${resolvedRepoName}/create`,
-                method: 'POST',
-                testCases: [
-                  { id: 'TC-01', partition: 'boundary_min', expectedHttp: 400, zodVerified: true },
-                  { id: 'TC-02', partition: 'valid_payload', expectedHttp: 201, zodVerified: true },
-                ],
+          ],
+          rawJsonMatrix: JSON.stringify(
+            {
+              $schema: 'https://test360.ai/schemas/test-matrix-v1.json',
+              metadata: {
+                repository: resolvedFullName,
+                prNumber: 1,
+                engine: 'Test360-Coder-1.5B-QLoRA',
               },
-            ],
-          },
-          null,
-          2
-        ),
-      },
-      { upsert: true }
-    ).catch(() => {});
+              routes: [
+                {
+                  endpoint: `/api/${resolvedRepoName}/create`,
+                  method: 'POST',
+                  testCases: [{ id: 'TC-01', partition: 'boundary_min', expectedHttp: 400, zodVerified: true }],
+                },
+              ],
+            },
+            null,
+            2
+          ),
+        },
+        { upsert: true }
+      ).catch(() => {});
+    }
 
-    return newRepo;
+    return (await Repository.findOne({ fullName: resolvedFullName })) || newRepo;
   }
 
   /**
@@ -367,26 +371,13 @@ export class RepositoryService {
     } = repo.conventions || {};
     const repoName = repo.repoName;
 
-    // Check potential local disk paths in priority order
-    const candidatePaths = [
-      customLocalPath,
-      repo.localPath,
-      path.resolve('d:/Projects', repoName, 'backend'),
-      path.resolve('d:/Projects', repoName),
-      path.resolve(process.cwd(), '..', repoName, 'backend'),
-      path.resolve(process.cwd(), '..', repoName),
-      path.resolve(process.cwd(), 'test-fixtures', repoName),
-      path.resolve(process.cwd(), 'test-fixtures', 'sample-express-api'),
-      path.resolve(process.cwd(), 'server', 'test-fixtures', repoName),
-      path.resolve(process.cwd(), 'server', 'test-fixtures', 'sample-express-api'),
-    ].filter(Boolean);
-
+    // 1. Check explicit local disk path first (only if user configured one)
+    const explicitDiskCandidates = [customLocalPath, repo.localPath].filter(Boolean);
     let resolvedDiskPath = null;
-    for (const cand of candidatePaths) {
+    for (const cand of explicitDiskCandidates) {
       if (fs.existsSync(cand)) {
         try {
-          const files = AstService.collectFilesFromDisk(cand);
-          if (files.length > 0) {
+          if (AstService.collectFilesFromDisk(cand).length > 0) {
             resolvedDiskPath = cand;
             break;
           }
@@ -401,6 +392,8 @@ export class RepositoryService {
     let layers = ['routes', 'middlewares', 'controllers', 'services', 'models'];
     let summary = {};
     let scannedOnDisk = false;
+    let scannedFromGitHub = false;
+    let scanOrigin = 'conventions-fallback';
 
     if (resolvedDiskPath) {
       const scanResult = AstService.scanRepositoryOnDisk(
@@ -413,78 +406,131 @@ export class RepositoryService {
       layers = scanResult.layers;
       summary = scanResult.summary;
       scannedOnDisk = true;
+      scanOrigin = resolvedDiskPath;
       repo.localPath = resolvedDiskPath;
     } else {
-      // Dynamically synthesize AST nodes based on configured conventions
-      nodes = [
-        {
-          id: 'routes-main',
-          label: `${repoName}Routes.js`,
-          layer: 'routes',
-          category: 'MODIFIED_IN_PR',
-          filePath: `${routesDir}/${repoName}Routes.js`,
-          exports: ['router'],
-          imports: ['authMiddleware', `${repoName}Controller`],
-          httpEndpoints: [
-            { verb: 'POST', path: `/api/${repoName}`, handlerName: 'createHandler' },
-            { verb: 'GET', path: `/api/${repoName}/:id`, handlerName: 'getByIdHandler' },
-            { verb: 'PUT', path: `/api/${repoName}/:id`, handlerName: 'updateHandler' },
-            { verb: 'DELETE', path: `/api/${repoName}/:id`, handlerName: 'deleteHandler' },
-          ],
-        },
-        {
-          id: 'middlewares-auth',
-          label: 'authMiddleware.js',
-          layer: 'middlewares',
-          category: 'IN_BLAST_RADIUS',
-          filePath: 'src/middlewares/authMiddleware.js',
-          exports: ['verifyToken', 'requireRole'],
-          imports: [],
-        },
-        {
-          id: 'controllers-main',
-          label: `${repoName}Controller.js`,
-          layer: 'controllers',
-          category: 'MODIFIED_IN_PR',
-          filePath: `${controllersDir}/${repoName}Controller.js`,
-          exports: ['createHandler', 'getByIdHandler', 'updateHandler', 'deleteHandler'],
-          imports: [`${repoName}Service`, `${repoName}Model`],
-        },
-        {
-          id: 'services-main',
-          label: `${repoName}Service.js`,
-          layer: 'services',
-          category: 'IN_BLAST_RADIUS',
-          filePath: `${servicesDir}/${repoName}Service.js`,
-          exports: [`execute${repoName}Logic`, `validate${repoName}`],
-          imports: [`${repoName}Model`],
-        },
-        {
-          id: 'models-main',
-          label: `${repoName}.js`,
-          layer: 'models',
-          category: 'IN_BLAST_RADIUS',
-          filePath: `${modelsDir}/${repoName}.js`,
-          exports: [`${repoName}Model`],
-          imports: ['mongoose'],
-        },
-      ];
+      // 2. Scan directly from GitHub REST API in memory (no local clone required!)
+      let githubResult = null;
+      try {
+        githubResult = await AstService.scanRepositoryFromGitHub(
+          repo.owner,
+          repo.repoName,
+          repo.defaultBranch || 'main',
+          repo.conventions,
+          modifiedFiles
+        );
+      } catch {
+        githubResult = null;
+      }
 
-      edges = [
-        { id: 'e1', source: 'routes-main', target: 'controllers-main', animated: true },
-        { id: 'e2', source: 'routes-main', target: 'middlewares-auth', animated: true },
-        { id: 'e3', source: 'controllers-main', target: 'services-main', animated: true },
-        { id: 'e4', source: 'services-main', target: 'models-main', animated: true },
-      ];
+      if (githubResult && githubResult.nodes?.length > 0) {
+        nodes = githubResult.nodes;
+        edges = githubResult.edges;
+        layers = githubResult.layers;
+        summary = githubResult.summary;
+        scannedFromGitHub = true;
+        scanOrigin = githubResult.rootPath;
+      } else {
+        // 3. Offline / synthetic test repo fallback: check local test-fixtures
+        const fixtureCandidates = [
+          path.resolve(process.cwd(), 'test-fixtures', repoName),
+          path.resolve(process.cwd(), 'test-fixtures', 'sample-express-api'),
+          path.resolve(process.cwd(), 'server', 'test-fixtures', repoName),
+          path.resolve(process.cwd(), 'server', 'test-fixtures', 'sample-express-api'),
+        ];
+        let fixturePath = null;
+        for (const cand of fixtureCandidates) {
+          if (fs.existsSync(cand) && AstService.collectFilesFromDisk(cand).length > 0) {
+            fixturePath = cand;
+            break;
+          }
+        }
 
-      summary = {
-        totalFilesTraversed: nodes.length,
-        routesImpacted: 4,
-        modelsDiscovered: 1,
-        envKeysSynthesized: [],
-        modifiedFiles: [`${controllersDir}/${repoName}Controller.js`],
-        blastRadiusFiles: [`${routesDir}/${repoName}Routes.js`, `${modelsDir}/${repoName}.js`],
-      };
+        if (fixturePath) {
+          const scanResult = AstService.scanRepositoryOnDisk(
+            fixturePath,
+            repo.conventions,
+            modifiedFiles
+          );
+          nodes = scanResult.nodes;
+          edges = scanResult.edges;
+          layers = scanResult.layers;
+          summary = scanResult.summary;
+          scannedOnDisk = true;
+          scanOrigin = fixturePath;
+        } else {
+          // 4. Final fallback if offline and no fixture present
+          nodes = [
+            {
+              id: 'routes-main',
+              label: `${repoName}Routes.js`,
+              layer: 'routes',
+              category: 'MODIFIED_IN_PR',
+              filePath: `${routesDir}/${repoName}Routes.js`,
+              exports: ['router'],
+              imports: ['authMiddleware', `${repoName}Controller`],
+              httpEndpoints: [
+                { verb: 'POST', path: `/api/${repoName}`, handlerName: 'createHandler' },
+                { verb: 'GET', path: `/api/${repoName}/:id`, handlerName: 'getByIdHandler' },
+                { verb: 'PUT', path: `/api/${repoName}/:id`, handlerName: 'updateHandler' },
+                { verb: 'DELETE', path: `/api/${repoName}/:id`, handlerName: 'deleteHandler' },
+              ],
+            },
+            {
+              id: 'middlewares-auth',
+              label: 'authMiddleware.js',
+              layer: 'middlewares',
+              category: 'IN_BLAST_RADIUS',
+              filePath: 'src/middlewares/authMiddleware.js',
+              exports: ['verifyToken', 'requireRole'],
+              imports: [],
+            },
+            {
+              id: 'controllers-main',
+              label: `${repoName}Controller.js`,
+              layer: 'controllers',
+              category: 'MODIFIED_IN_PR',
+              filePath: `${controllersDir}/${repoName}Controller.js`,
+              exports: ['createHandler', 'getByIdHandler', 'updateHandler', 'deleteHandler'],
+              imports: [`${repoName}Service`, `${repoName}Model`],
+            },
+            {
+              id: 'services-main',
+              label: `${repoName}Service.js`,
+              layer: 'services',
+              category: 'IN_BLAST_RADIUS',
+              filePath: `${servicesDir}/${repoName}Service.js`,
+              exports: [`execute${repoName}Logic`, `validate${repoName}`],
+              imports: [`${repoName}Model`],
+            },
+            {
+              id: 'models-main',
+              label: `${repoName}.js`,
+              layer: 'models',
+              category: 'IN_BLAST_RADIUS',
+              filePath: `${modelsDir}/${repoName}.js`,
+              exports: [`${repoName}Model`],
+              imports: ['mongoose'],
+            },
+          ];
+
+          edges = [
+            { id: 'e1', source: 'routes-main', target: 'controllers-main', animated: true },
+            { id: 'e2', source: 'routes-main', target: 'middlewares-auth', animated: true },
+            { id: 'e3', source: 'controllers-main', target: 'services-main', animated: true },
+            { id: 'e4', source: 'services-main', target: 'models-main', animated: true },
+          ];
+
+          summary = {
+            totalFilesTraversed: nodes.length,
+            routesImpacted: 4,
+            modelsDiscovered: 1,
+            envKeysSynthesized: [],
+            modifiedFiles: [`${controllersDir}/${repoName}Controller.js`],
+            blastRadiusFiles: [`${routesDir}/${repoName}Routes.js`, `${modelsDir}/${repoName}.js`],
+          };
+        }
+      }
     }
 
     await AstCallGraph.findOneAndUpdate(
@@ -510,19 +556,37 @@ export class RepositoryService {
     repo.lastScannedAt = new Date();
     await repo.save();
 
+    // Automatically synthesize fresh BVA/EP + compiled test suites from the newly scanned AST
+    let synthesizedStats = null;
+    try {
+      const synthResult = await TestSpecService.synthesizeFromAstGraph(fullName, 1, {
+        skipLiveCall: true,
+      });
+      synthesizedStats = synthResult.stats;
+    } catch {
+      // Non-blocking if repo has zero routes
+    }
+
     const detectedRoutes = nodes.flatMap((n) =>
-      (n.httpEndpoints || []).map((ep) => `${ep.verb} ${ep.path}`)
+      (n.httpEndpoints || []).map((ep) => `${ep.verb} ${ep.fullPath || ep.path}`)
     );
 
+    const routeTotal = summary.totalEndpoints ?? summary.routesImpacted ?? detectedRoutes.length;
+    const scanMessage = scannedFromGitHub
+      ? `Repository "${fullName}" scanned directly from GitHub (${scanOrigin}). Discovered ${routeTotal} HTTP routes across ${nodes.length} files.`
+      : scannedOnDisk
+      ? `Repository "${fullName}" architecture live scanned on disk (${scanOrigin}). Discovered ${routeTotal} HTTP routes across ${nodes.length} files.`
+      : `Repository "${fullName}" architecture scanned. Discovered ${routeTotal} HTTP routes across ${nodes.length} files.`;
+
     return {
-      message: scannedOnDisk
-        ? `Repository "${fullName}" architecture live scanned on disk (${resolvedDiskPath}). Discovered ${summary.routesImpacted} HTTP routes across ${nodes.length} files.`
-        : `Repository "${fullName}" architecture scanned. Discovered 4 HTTP routes, 1 controller, and 1 schema.`,
+      message: scanMessage,
       repository: repo,
       scannedOnDisk,
-      diskPath: resolvedDiskPath || 'conventions-fallback',
+      scannedFromGitHub,
+      diskPath: scanOrigin,
       nodesCount: nodes.length,
       edgesCount: edges.length,
+      synthesizedStats,
       detectedRoutes: detectedRoutes.length > 0 ? detectedRoutes : [
         `POST /api/${repoName}`,
         `GET /api/${repoName}/:id`,

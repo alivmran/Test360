@@ -23,3 +23,6 @@ logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Local fine-tuned GGUF weights (too large for GitHub)
+*.gguf

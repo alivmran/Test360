@@ -229,6 +229,34 @@ export const apiClient = {
     return res.json();
   },
 
+  async synthesizeTests(repository, prNumber = 1, useLiveSlm = true) {
+    const res = await fetch(`${BASE_URL}/test-specs/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository, prNumber, useLiveSlm }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Test synthesis failed');
+    return data;
+  },
+
+  async exportTestsToDisk(repository, prNumber = null) {
+    const res = await fetch(`${BASE_URL}/test-specs/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository, prNumber }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to export test files');
+    return data;
+  },
+
+  async getSlmStatus() {
+    const res = await fetch(`${BASE_URL}/test-specs/slm-status`);
+    if (!res.ok) return { online: false, modelInstalled: false };
+    return res.json();
+  },
+
 
   // ==================== SANDBOX TELEMETRY ====================
   async getSandboxTelemetry(repo, prNumber = 48) {

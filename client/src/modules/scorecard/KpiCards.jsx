@@ -8,10 +8,11 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
   const passedTiers = tiersList.filter((t) => t.status === 'passed').length;
   const failedTiers = tiersList.filter((t) => t.status === 'failed').length;
   const totalTiers = tiersList.length || 4;
+  const isPendingRun = scorecard.status === 'queued' || (passedTiers === 0 && failedTiers === 0);
 
-  const mutationScore = scorecard.mutationKillScore?.score ?? scorecard.mutationScore?.score ?? 85;
-  const killedCount = scorecard.mutationKillScore?.killed ?? scorecard.mutationScore?.killed ?? 17;
-  const totalMutants = scorecard.mutationKillScore?.sampled ?? scorecard.mutationScore?.sampled ?? 20;
+  const mutationScore = scorecard.mutationKillScore?.score ?? scorecard.mutationScore?.score ?? 0;
+  const killedCount = scorecard.mutationKillScore?.killed ?? scorecard.mutationScore?.killed ?? 0;
+  const totalMutants = scorecard.mutationKillScore?.sampled ?? scorecard.mutationScore?.sampled ?? 0;
 
   const durationLabel =
     scorecard.totalPipelineDuration ||
@@ -29,16 +30,22 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
           <span>Checks</span>
           {failedTiers > 0 ? (
             <AlertTriangle size={15} className="text-rose-400" />
+          ) : isPendingRun ? (
+            <Gauge size={15} className="text-zinc-500" />
           ) : (
             <CheckCircle2 size={15} className="text-emerald-400" />
           )}
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {passedTiers} of {totalTiers} passed
+            {isPendingRun ? 'Not run yet' : `${passedTiers} of ${totalTiers} passed`}
           </div>
           <p className={`text-xs mt-1 ${failedTiers > 0 ? 'text-rose-400' : 'text-zinc-400'}`}>
-            {failedTiers > 0 ? `${failedTiers} issue found · ${durationLabel}` : `Ran in ${durationLabel}`}
+            {isPendingRun
+              ? 'Sandbox execution pending (FYP-II)'
+              : failedTiers > 0
+              ? `${failedTiers} issue found · ${durationLabel}`
+              : `Ran in ${durationLabel}`}
           </p>
         </div>
       </button>
@@ -50,15 +57,15 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         className="text-left bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 rounded-xl p-4 transition-all flex flex-col justify-between"
       >
         <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
-          <span>Files Affected</span>
+          <span>Files Analyzed</span>
           <FolderGit2 size={15} className="text-zinc-400" />
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {scorecard.blastRadius?.routesImpacted ?? 4} routes
+            {scorecard.blastRadius?.routesImpacted ?? 0} routes
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            {scorecard.blastRadius?.filesTraversed ?? 14} files checked &rarr;
+            {scorecard.blastRadius?.filesTraversed ?? 0} files mapped &rarr;
           </p>
         </div>
       </button>
@@ -71,14 +78,16 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
       >
         <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
           <span>Test Quality</span>
-          <ShieldCheck size={15} className="text-emerald-400" />
+          <ShieldCheck size={15} className={isPendingRun ? 'text-zinc-500' : 'text-emerald-400'} />
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {Number(mutationScore).toFixed(0)}% score
+            {isPendingRun || totalMutants === 0 ? 'Pending run' : `${Number(mutationScore).toFixed(0)}% score`}
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Caught {killedCount} of {totalMutants} simulated bugs &rarr;
+            {isPendingRun || totalMutants === 0
+              ? 'View synthesized tests →'
+              : `Caught ${killedCount} of ${totalMutants} simulated bugs →`}
           </p>
         </div>
       </button>
@@ -95,10 +104,10 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {scorecard.latency?.p90 ?? 38} ms
+            {isPendingRun || !scorecard.latency?.p90 ? '—' : `${scorecard.latency.p90} ms`}
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Response time under load
+            {isPendingRun || !scorecard.latency?.p90 ? 'Load benchmark pending' : 'Response time under load'}
           </p>
         </div>
       </button>

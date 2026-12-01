@@ -9,6 +9,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "seed": "node src/seed.js",
+    "curate:dataset": "node scripts/curate-slm-dataset.js",
     "test": "node test-crud-suite.js",
     "test:crud": "node test-crud-suite.js"
   },

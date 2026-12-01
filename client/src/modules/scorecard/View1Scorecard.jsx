@@ -42,6 +42,7 @@ export const View1Scorecard = ({
   }
 
   const isFailed = scorecard.status === 'failed' || scorecard.tiers?.api?.status === 'failed';
+  const isPending = scorecard.status === 'queued';
   const unit = scorecard.tiers?.unit;
   const api = scorecard.tiers?.api;
   const uiSmoke = scorecard.tiers?.uiSmoke;
@@ -131,7 +132,7 @@ export const View1Scorecard = ({
             >
               {sortedPrOptions.map((pr) => (
                 <option key={pr.prNumber} value={pr.prNumber}>
-                  PR #{pr.prNumber} · {pr.status === 'failed' ? 'Issue found' : 'Passed'}
+                  PR #{pr.prNumber} · {pr.status === 'failed' ? 'Issue found' : pr.status === 'queued' ? 'Not run yet' : 'Passed'}
                 </option>
               ))}
             </select>
@@ -141,6 +142,10 @@ export const View1Scorecard = ({
             <div className="px-3 py-1.5 bg-rose-500/10 border border-rose-500/30 rounded-lg inline-flex items-center space-x-1.5 text-xs font-medium text-rose-300">
               <AlertCircle size={14} className="text-rose-400" />
               <span>1 issue found</span>
+            </div>
+          ) : isPending ? (
+            <div className="px-3 py-1.5 bg-zinc-800/80 border border-zinc-700 rounded-lg inline-flex items-center space-x-1.5 text-xs font-medium text-zinc-300">
+              <span>Analyzed · Not run yet</span>
             </div>
           ) : (
             <div className="px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/30 rounded-lg inline-flex items-center space-x-1.5 text-xs font-medium text-emerald-300">

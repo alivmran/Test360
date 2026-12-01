@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Layers, Braces } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Layers, Braces, Sparkles, Download, CheckCircle2, AlertCircle, Cpu } from 'lucide-react';
 import { HybridMatrixTable } from './HybridMatrixTable';
 import { TemplateOutputViewer } from './TemplateOutputViewer';
+import { apiClient } from '../../shared/api/apiClient';
 
 const mapExecutionTierToTab = (tier) => {
   const normalized = (tier || '').toLowerCase();
@@ -14,13 +15,39 @@ const mapExecutionTierToTab = (tier) => {
 };
 
 export const View3TestSpec = ({
+  repository = '',
   testCases = [],
   templates = {},
   rawJsonMatrix = '',
+  onSynthesize,
+  onExport,
 }) => {
   const [showRawJson, setShowRawJson] = useState(false);
   const [selectedCaseId, setSelectedCaseId] = useState(testCases?.[0]?.id || null);
   const [selectedTemplateTab, setSelectedTemplateTab] = useState('supertest');
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text: string }
+  const [slmStatus, setSlmStatus] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getSlmStatus()
+      .then((res) => {
+        if (active) setSlmStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (testCases?.length > 0 && !testCases.some((tc) => tc.id === selectedCaseId)) {
+      setSelectedCaseId(testCases[0].id);
+    }
+  }, [testCases, selectedCaseId]);
 
   const handleSelectCase = (testCase) => {
     setSelectedCaseId(testCase.id);
@@ -29,34 +56,142 @@ export const View3TestSpec = ({
     }
   };
 
+  const handleSynthesizeClick = async () => {
+    if (!onSynthesize) return;
+    setIsSynthesizing(true);
+    setBanner(null);
+    try {
+      const res = await onSynthesize();
+      const modeLabel =
+        res?.slmStatus?.mode === 'ollama-live' ? 'Ollama Live' : 'BVA + Fallback';
+      setBanner({
+        type: 'success',
+        text: `${res?.message || 'Tests synthesized.'} (${modeLabel})`,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message || 'Could not synthesize tests.' });
+    } finally {
+      setIsSynthesizing(false);
+    }
+  };
+
+  const handleExportClick = async () => {
+    if (!onExport) return;
+    setIsExporting(true);
+    setBanner(null);
+    try {
+      const res = await onExport();
+      setBanner({
+        type: 'success',
+        text: res?.message || 'Compiled test files exported to disk.',
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message || 'Export failed.' });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden">
       {/* Top Banner */}
-      <div className="h-12 border-b border-zinc-800 bg-zinc-950 px-5 flex items-center justify-between shrink-0">
+      <div className="h-12 border-b border-zinc-800 bg-zinc-950 px-5 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center space-x-3 text-xs min-w-0">
           <span className="text-zinc-200 font-semibold flex items-center space-x-2 shrink-0">
             <Layers size={15} className="text-indigo-400" />
             <span>Generated Tests</span>
           </span>
           <span className="text-zinc-700 hidden sm:inline">|</span>
-          <span className="text-zinc-400 truncate hidden sm:inline">
-            Review the test scenarios created for this PR and inspect the test code.
+          {slmStatus && (
+            <span
+              className={`hidden md:inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full text-[11px] border shrink-0 ${
+                slmStatus.online && slmStatus.modelInstalled
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+              }`}
+              title={`Ollama URL: ${slmStatus.ollamaUrl || 'http://127.0.0.1:11434'} · Model: ${slmStatus.configuredModel || 'test360-coder'}`}
+            >
+              <Cpu size={11} />
+              <span>
+                {slmStatus.online && slmStatus.modelInstalled
+                  ? 'SLM Online'
+                  : slmStatus.online
+                  ? 'Ollama Ready (Model Pending)'
+                  : 'Local Fuzzer Active'}
+              </span>
+            </span>
+          )}
+          <span className="text-zinc-400 truncate hidden xl:inline">
+            {repository ? `Repo: ${repository}` : 'Review generated scenarios and compiled code.'}
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowRawJson(!showRawJson)}
-          className={`px-3 py-1.5 text-xs rounded-lg border flex items-center space-x-1.5 transition-colors shrink-0 ${
-            showRawJson
-              ? 'bg-indigo-600/20 text-indigo-200 border-indigo-500/40 font-medium'
-              : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-700 hover:text-zinc-100'
+        <div className="flex items-center space-x-2 shrink-0">
+          {onSynthesize && (
+            <button
+              type="button"
+              onClick={handleSynthesizeClick}
+              disabled={isSynthesizing}
+              className="px-3 py-1.5 text-xs rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium flex items-center space-x-1.5 transition-colors"
+            >
+              <Sparkles size={13} className={isSynthesizing ? 'animate-spin' : ''} />
+              <span>{isSynthesizing ? 'Synthesizing...' : 'Synthesize Tests'}</span>
+            </button>
+          )}
+
+          {onExport && (
+            <button
+              type="button"
+              onClick={handleExportClick}
+              disabled={isExporting}
+              className="px-3 py-1.5 text-xs rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 disabled:opacity-50 flex items-center space-x-1.5 transition-colors"
+              title="Write compiled Jest/Supertest files into the repository's tests/generated folder"
+            >
+              <Download size={13} />
+              <span className="hidden sm:inline">{isExporting ? 'Exporting...' : 'Export to Disk'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowRawJson(!showRawJson)}
+            className={`px-3 py-1.5 text-xs rounded-lg border flex items-center space-x-1.5 transition-colors shrink-0 ${
+              showRawJson
+                ? 'bg-indigo-600/20 text-indigo-200 border-indigo-500/40 font-medium'
+                : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-700 hover:text-zinc-100'
+            }`}
+          >
+            <Braces size={13} />
+            <span>{showRawJson ? 'Hide JSON' : 'Raw JSON'}</span>
+          </button>
+        </div>
+      </div>
+
+      {banner && (
+        <div
+          className={`px-5 py-2 text-xs border-b flex items-center justify-between shrink-0 ${
+            banner.type === 'success'
+              ? 'bg-emerald-950/40 border-emerald-800/50 text-emerald-200'
+              : 'bg-rose-950/40 border-rose-800/50 text-rose-200'
           }`}
         >
-          <Braces size={13} />
-          <span>{showRawJson ? 'Hide Raw JSON' : 'Show Raw JSON'}</span>
-        </button>
-      </div>
+          <span className="flex items-center space-x-2">
+            {banner.type === 'success' ? (
+              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle size={14} className="text-rose-400 shrink-0" />
+            )}
+            <span>{banner.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-zinc-400 hover:text-zinc-200 ml-4"
+          >
+            &times;
+          </button>
+        </div>
+      )}
 
       {/* Split Inspector */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
