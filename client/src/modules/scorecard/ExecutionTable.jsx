@@ -9,6 +9,7 @@ import {
   Check,
   RotateCw,
   FileCode2,
+  Sparkles,
 } from 'lucide-react';
 
 const PAGE_SIZE = 5;
@@ -133,6 +134,10 @@ export const ExecutionTable = ({
 
   const tiers = scorecard?.tiers || {};
   const { unit, api, uiSmoke, load } = tiers;
+  const tiersList = Object.values(tiers);
+  const isPendingRun =
+    scorecard?.status === 'queued' ||
+    (tiersList.length > 0 && tiersList.every((t) => t?.status === 'pending'));
 
   const checkItems = [
     {
@@ -239,6 +244,41 @@ export const ExecutionTable = ({
   };
 
   if (!scorecard || !scorecard.tiers) return null;
+
+  if (isPendingRun) {
+    return (
+      <div className="bg-zinc-900/40 border border-zinc-800 rounded-xl p-8 text-center space-y-4">
+        <div className="mx-auto w-11 h-11 rounded-xl bg-zinc-800/80 border border-zinc-700 flex items-center justify-center text-indigo-400">
+          <Sparkles size={20} />
+        </div>
+        <div className="max-w-md mx-auto space-y-1.5">
+          <h3 className="text-sm font-semibold text-zinc-100">
+            Repository analyzed — no test run executed yet
+          </h3>
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            Your source code has been mapped and Jest/Supertest suites have been synthesized.
+            Inspect the dependency graph or review the generated test cases below.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => onNavigateToStage?.('ast-graph')}
+            className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium rounded-lg transition-colors"
+          >
+            Open Code Map
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateToStage?.('test-spec')}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors"
+          >
+            View Generated Tests &rarr;
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

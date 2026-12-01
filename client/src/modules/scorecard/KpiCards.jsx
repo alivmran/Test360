@@ -42,7 +42,7 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
           </div>
           <p className={`text-xs mt-1 ${failedTiers > 0 ? 'text-rose-400' : 'text-zinc-400'}`}>
             {isPendingRun
-              ? 'Sandbox execution pending (FYP-II)'
+              ? 'Waiting for sandbox execution'
               : failedTiers > 0
               ? `${failedTiers} issue found · ${durationLabel}`
               : `Ran in ${durationLabel}`}

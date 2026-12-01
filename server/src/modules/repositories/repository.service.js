@@ -286,10 +286,10 @@ export class RepositoryService {
         totalDurationMs: 0,
         webhookLatencyMs: 0,
         tiers: {
-          unit: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet. Sandbox execution runs on PR events (FYP-II).' },
-          api: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Tests synthesized and ready. Click Tests tab to inspect or export.' },
-          uiSmoke: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet (FYP-II Playwright runner).' },
-          load: { status: 'pending', duration: '—', p90: 0, p95: 0, p99: 0, connections: 0, details: 'Not executed yet (FYP-II Autocannon runner).' },
+          unit: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet. Waiting for sandbox run.' },
+          api: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Tests synthesized and ready. Open the Tests tab to inspect or export.' },
+          uiSmoke: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet.' },
+          load: { status: 'pending', duration: '—', p90: 0, p95: 0, p99: 0, connections: 0, details: 'Not executed yet.' },
         },
         blastRadius: {
           routesImpacted: routesCount,
