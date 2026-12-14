@@ -76,3 +76,130 @@
   outline: 1px solid #71717A;
   outline-offset: 1px;
 }
+
+/* ============================================================================
+   Landing Page: Editorial Atmosphere, Grain Texture & Staggered Motion
+   ============================================================================ */
+.landing-atmosphere {
+  background-color: #09090B;
+  background-image:
+    radial-gradient(ellipse 85% 58% at 50% -12%, rgba(99, 102, 241, 0.24), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 86% 18%, rgba(16, 185, 129, 0.11), transparent 62%),
+    radial-gradient(ellipse 50% 42% at 14% 26%, rgba(79, 70, 229, 0.12), transparent 60%),
+    linear-gradient(180deg, #0D0E14 0%, #09090B 42%, #09090B 100%);
+}
+
+.landing-section-wash {
+  background-image:
+    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(99, 102, 241, 0.08), transparent 70%);
+}
+
+/* Tactile fine film grain overlay (inline SVG fractalNoise) */
+.landing-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 200px 200px;
+  opacity: 0.048;
+  mix-blend-mode: overlay;
+}
+
+@keyframes landingRevealUp {
+  0% {
+    opacity: 0;
+    transform: translateY(22px);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes landingHeadlineReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.985);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes landingFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes landingProgress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.anim-eyebrow {
+  opacity: 0;
+  animation: landingRevealUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.05s forwards;
+}
+
+.anim-headline {
+  opacity: 0;
+  animation: landingHeadlineReveal 0.78s cubic-bezier(0.16, 1, 0.3, 1) 0.18s forwards;
+}
+
+/* Intentional stall after headline before body, CTA, and visual enter */
+.anim-subcopy {
+  opacity: 0;
+  animation: landingRevealUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.88s forwards;
+}
+
+.anim-cta {
+  opacity: 0;
+  animation: landingRevealUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) 1.08s forwards;
+}
+
+.anim-meta {
+  opacity: 0;
+  animation: landingRevealUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) 1.24s forwards;
+}
+
+.anim-hero-stage {
+  opacity: 0;
+  animation: landingRevealUp 0.85s cubic-bezier(0.16, 1, 0.3, 1) 1.15s forwards;
+}
+
+.anim-float-slow {
+  animation: landingFloat 5.5s ease-in-out infinite;
+}
+
+.anim-float-delayed {
+  animation: landingFloat 6.2s ease-in-out 1.4s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-eyebrow,
+  .anim-headline,
+  .anim-subcopy,
+  .anim-cta,
+  .anim-meta,
+  .anim-hero-stage {
+    opacity: 1 !important;
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .anim-float-slow,
+  .anim-float-delayed {
+    animation: none !important;
+  }
+}
