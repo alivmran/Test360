@@ -9,14 +9,6 @@ import { LandingPage } from './modules/landing/LandingPage';
 import { AuthPage } from './modules/auth/AuthPage';
 
 import { apiClient } from './shared/api/apiClient';
-import {
-  mockPrScorecard,
-  mockAstNodes,
-  mockTestCases,
-  mockTemplates,
-  mockRawJsonMatrix,
-  mockHistoricalPrRuns,
-} from './shared/data/mockPrRun';
 
 const AUTH_TOKEN_KEY = 'test360_auth_token';
 
@@ -39,15 +31,16 @@ export const App = () => {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [publicView, setPublicView] = useState(resolveInitialPublicView);
 
-  // Dynamic MongoDB state
+  // Dynamic MongoDB state (Zero hardcoded mock fallbacks)
   const [repositories, setRepositories] = useState([]);
-  const [prScorecard, setPrScorecard] = useState(mockPrScorecard);
-  const [historicalRuns, setHistoricalRuns] = useState(mockHistoricalPrRuns);
-  const [astNodes, setAstNodes] = useState(mockAstNodes);
+  const [prScorecard, setPrScorecard] = useState(null);
+  const [historicalRuns, setHistoricalRuns] = useState([]);
+  const [executionLogs, setExecutionLogs] = useState([]);
+  const [astNodes, setAstNodes] = useState([]);
   const [astEdges, setAstEdges] = useState([]);
-  const [testCases, setTestCases] = useState(mockTestCases);
-  const [templates, setTemplates] = useState(mockTemplates);
-  const [rawJsonMatrix, setRawJsonMatrix] = useState(mockRawJsonMatrix);
+  const [testCases, setTestCases] = useState([]);
+  const [templates, setTemplates] = useState(null);
+  const [rawJsonMatrix, setRawJsonMatrix] = useState(null);
 
   const navigatePublicView = useCallback((view) => {
     setPublicView(view);
@@ -97,45 +90,38 @@ export const App = () => {
     if (!currentUser) return;
     try {
       const repoRes = await apiClient.getRepositories().catch(() => null);
+      let activeRepo = selectedRepo;
       if (repoRes?.repositories?.length) {
         setRepositories(repoRes.repositories);
         if (!repoRes.repositories.some((r) => r.fullName === selectedRepo)) {
-          setSelectedRepo(repoRes.repositories[0].fullName);
+          activeRepo = repoRes.repositories[0].fullName;
+          setSelectedRepo(activeRepo);
         }
       }
 
       const prRes = await apiClient
-        .getPullRequestRun(selectedRepo, selectedPrNumber)
+        .getPullRequestRun(activeRepo, selectedPrNumber)
         .catch(() => null);
-      if (prRes?.run) {
-        setPrScorecard(prRes.run);
-      }
+      setPrScorecard(prRes?.run || null);
 
-      const histRes = await apiClient.getHistoricalRuns(selectedRepo).catch(() => null);
-      if (histRes?.historicalRuns?.length) {
-        setHistoricalRuns(histRes.historicalRuns);
-      }
+      const histRes = await apiClient.getHistoricalRuns(activeRepo).catch(() => null);
+      setHistoricalRuns(histRes?.historicalRuns || []);
 
-      const astRes = await apiClient.getAstCallGraph(selectedRepo).catch(() => null);
-      if (astRes?.nodes?.length) {
-        setAstNodes(astRes.nodes);
-      }
-      if (astRes?.edges?.length) {
-        setAstEdges(astRes.edges);
-      }
+      const logRes = await apiClient
+        .getSandboxLogs(activeRepo, prRes?.run?.prNumber || selectedPrNumber)
+        .catch(() => null);
+      setExecutionLogs(logRes?.logs || []);
+
+      const astRes = await apiClient.getAstCallGraph(activeRepo).catch(() => null);
+      setAstNodes(astRes?.nodes || []);
+      setAstEdges(astRes?.edges || []);
 
       const specRes = await apiClient
-        .getTestSpecMatrix(selectedRepo, selectedPrNumber)
+        .getTestSpecMatrix(activeRepo, selectedPrNumber)
         .catch(() => null);
-      if (specRes?.testCases?.length) {
-        setTestCases(specRes.testCases);
-      }
-      if (specRes?.templates) {
-        setTemplates(specRes.templates);
-      }
-      if (specRes?.rawJsonMatrix) {
-        setRawJsonMatrix(specRes.rawJsonMatrix);
-      }
+      setTestCases(specRes?.testCases || []);
+      setTemplates(specRes?.templates || null);
+      setRawJsonMatrix(specRes?.rawJsonMatrix || null);
     } catch (err) {
       console.warn('[Test360 AI] API fetch fallback active:', err.message);
     }
@@ -237,21 +223,24 @@ export const App = () => {
     }
   };
 
-  // Dynamic Pipeline Rerun
+  // Real 3-Tier Execution (Unit + Supertest API + Autocannon Load)
   const handleRerunPipeline = async () => {
+    if (!selectedRepo || isRerunning) return;
     setIsRerunning(true);
     try {
-      await apiClient.rerunPipeline({
+      const res = await apiClient.rerunPipeline({
         repository: selectedRepo,
         prNumber: prScorecard?.prNumber || 1,
+        branch: prScorecard?.branch || 'main',
+        author: currentUser?.githubUsername || currentUser?.name || 'developer',
       });
+      if (res?.run) setPrScorecard(res.run);
+      if (Array.isArray(res?.logs)) setExecutionLogs(res.logs);
       await loadData();
     } catch (err) {
-      console.error('Error re-running pipeline:', err);
+      console.error('Error executing checks:', err);
     } finally {
-      setTimeout(() => {
-        setIsRerunning(false);
-      }, 1000);
+      setIsRerunning(false);
     }
   };
 
@@ -300,6 +289,7 @@ export const App = () => {
           <View1Scorecard
             scorecard={prScorecard}
             historicalRuns={historicalRuns}
+            executionLogs={executionLogs}
             selectedPrNumber={selectedPrNumber}
             onSelectPrNumber={setSelectedPrNumber}
             onNavigateToStage={setCurrentTab}

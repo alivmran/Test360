@@ -26,3 +26,7 @@ yarn-error.log*
 
 # Local fine-tuned GGUF weights (too large for GitHub)
 *.gguf
+
+# Temporary cloned test workspaces & runner scripts
+.test360-workspaces/
+.tmp-unit-*.mjs

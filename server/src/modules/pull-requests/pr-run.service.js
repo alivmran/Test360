@@ -1,61 +1,76 @@
 import { PullRequestRun } from './pr-run.model.js';
-import { enqueuePullRequestRun } from './pr-run.queue.js';
+import { Repository } from '../repositories/repository.model.js';
+import { AstCallGraph } from '../ast-analysis/ast.model.js';
+import { TestRunnerService } from '../docker-sandbox/test-runner.service.js';
 
 export class PullRequestService {
   static async getLatestRun(repository, prNumber) {
-    const query = { repository };
+    const query = repository ? { repository } : {};
     if (prNumber) query.prNumber = Number(prNumber);
 
-    const run = await PullRequestRun.findOne(query).sort({ prNumber: -1 });
+    const run = await PullRequestRun.findOne(query).sort({ prNumber: -1, updatedAt: -1 });
     if (run) return run;
 
-    // Default seeded fallback
+    // Zero fake data: return honest pending state based on real scanned AST metadata
+    const [repoDoc, astGraph] = await Promise.all([
+      repository ? Repository.findOne({ fullName: repository }) : null,
+      repository ? AstCallGraph.findOne({ repository }).sort({ updatedAt: -1 }) : null,
+    ]);
+
     return {
-      repository: repository || 'szabist-se/ecommerce-express-api',
-      prNumber: Number(prNumber) || 48,
-      prTitle: 'feat(checkout): add stock reservation & discount validation',
-      branch: 'feat/checkout-stock-v2',
-      baseBranch: 'main',
-      commitSha: 'a4f91c28f93e921d0a5b82141512b918ac5d901f',
-      author: 'dev-alinasir',
-      status: 'failed',
-      totalPipelineDuration: '52.4s',
-      webhookLatencyMs: 41,
+      repository: repository || repoDoc?.fullName || '',
+      prNumber: Number(prNumber) || 1,
+      prTitle: repoDoc
+        ? `Ready to verify ${repoDoc.fullName}`
+        : 'No pull request run executed yet',
+      branch: repoDoc?.defaultBranch || 'main',
+      baseBranch: repoDoc?.defaultBranch || 'main',
+      commitSha: astGraph?.commitSha || 'HEAD',
+      author: repoDoc?.owner || 'developer',
+      status: 'queued',
+      totalDurationMs: 0,
+      webhookLatencyMs: 0,
       tiers: {
-        unit: { passed: 16, total: 16, status: 'passed', duration: '4.2s', details: 'Pure functions, coupon discount calculator, cart weight aggregator, middleware token formatters.' },
-        api: { passed: 9, total: 10, status: 'failed', duration: '18.7s', details: 'Integration routes mounted with Supertest + In-Memory MongoDB (v7.0).', failureMessage: 'POST /api/orders/checkout returned 500 Internal Server Error instead of 400 Bad Request on negative item quantity.' },
-        uiSmoke: { passed: 4, total: 4, status: 'passed', duration: '11.5s', details: 'Headless Chromium with --disable-dev-shm-usage (Cart to Checkout stepper).' },
-        load: { passed: 1, total: 1, status: 'passed', duration: '18.0s', details: 'Autocannon 100 concurrent workers for 10s. Zero event loop freezes.', connections: 100 }
+        unit: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet.', cases: [] },
+        api: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet.', cases: [] },
+        uiSmoke: { passed: 0, total: 0, status: 'pending', duration: '—', details: 'Not executed yet.', cases: [] },
+        load: { passed: 0, total: 0, status: 'pending', duration: '—', p90: 0, p95: 0, p99: 0, connections: 0, details: 'Not executed yet.', cases: [] },
       },
       blastRadius: {
-        routesImpacted: 4,
-        filesTraversed: 14,
-        modifiedFiles: ['src/controllers/checkoutController.ts', 'src/middlewares/validateOrder.ts'],
-        affectedFiles: ['src/routes/orderRoutes.ts', 'src/services/inventoryService.ts', 'src/models/Order.ts', 'src/models/Product.ts'],
-        skippedFiles: ['src/routes/userRoutes.ts', 'src/controllers/profileController.ts', 'src/models/User.ts', 'src/services/authService.ts']
+        routesImpacted: astGraph?.summary?.totalRoutes ?? repoDoc?.summary?.routesCount ?? 0,
+        filesTraversed: astGraph?.nodes?.length ?? 0,
+        modifiedFiles: [],
+        affectedFiles: [],
+        skippedFiles: [],
       },
-      mutationScore: { score: 85.0, killed: 17, survived: 3, sampled: 20 },
-      latency: { p90: 38, p95: 61, p99: 112 }
+      mutationScore: { score: 0, killed: 0, survived: 0, sampled: 0 },
+      latency: { p90: 0, p95: 0, p99: 0 },
+      isolatedDefect: null,
     };
   }
 
   static async listHistoricalRuns(repository) {
-    const runs = await PullRequestRun.find({ repository }).sort({ prNumber: 1 }).limit(10);
-    if (runs.length > 0) return runs;
+    const query = repository ? { repository } : {};
+    const runs = await PullRequestRun.find(query).sort({ prNumber: 1 }).limit(20);
+    return runs.map((r) => ({
+      prNumber: r.prNumber,
+      title: r.prTitle,
+      commitSha: r.commitSha,
+      mutationKillScore: r.mutationScore?.score ?? 0,
+      latencyP90: r.latency?.p90 ?? 0,
+      latencyP95: r.latency?.p95 ?? 0,
+      latencyP99: r.latency?.p99 ?? 0,
+      status: r.status,
+      totalDurationMs: r.totalDurationMs,
+      createdAt: r.createdAt,
+    }));
+  }
 
-    return [
-      { prNumber: 41, title: 'refactor(auth): migrate to argon2 password hashing', commitSha: 'f8101a1', mutationKillScore: 78.5, latencyP90: 42, latencyP95: 68, latencyP99: 125, status: 'passed' },
-      { prNumber: 42, title: 'feat(cart): implement multi-currency pricing calculation', commitSha: 'b9412c9', mutationKillScore: 81.0, latencyP90: 39, latencyP95: 65, latencyP99: 119, status: 'passed' },
-      { prNumber: 43, title: 'fix(mongo): add missing compound index on orderNumber and userId', commitSha: 'c3182d3', mutationKillScore: 83.2, latencyP90: 31, latencyP95: 52, latencyP99: 98, status: 'passed' },
-      { prNumber: 44, title: 'feat(webhook): add Stripe charge.succeeded idempotent dispatcher', commitSha: 'd4918e7', mutationKillScore: 86.4, latencyP90: 45, latencyP95: 74, latencyP99: 140, status: 'passed' },
-      { prNumber: 45, title: 'perf(redis): pipeline inventory decrement locks', commitSha: 'e5021a8', mutationKillScore: 82.0, latencyP90: 28, latencyP95: 47, latencyP99: 89, status: 'passed' },
-      { prNumber: 46, title: 'fix(tax): compute regional VAT for EU shipping destinations', commitSha: '99201fa', mutationKillScore: 84.1, latencyP90: 35, latencyP95: 59, latencyP99: 108, status: 'passed' },
-      { prNumber: 47, title: 'feat(search): text indexing for product catalog endpoints', commitSha: '11928bc', mutationKillScore: 80.5, latencyP90: 52, latencyP95: 88, latencyP99: 165, status: 'passed' },
-      { prNumber: 48, title: 'feat(checkout): add stock reservation & discount validation', commitSha: 'a4f91c2', mutationKillScore: 85.0, latencyP90: 38, latencyP95: 61, latencyP99: 112, status: 'failed' }
-    ];
+  static async executeLiveRun(data) {
+    return await TestRunnerService.executeRealTests(data);
   }
 
   static async triggerRerun(data) {
-    return await enqueuePullRequestRun(data);
+    return await TestRunnerService.executeRealTests(data);
   }
 }

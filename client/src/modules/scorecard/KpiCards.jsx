@@ -5,18 +5,27 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
   if (!scorecard) return null;
 
   const tiersList = scorecard.tiers ? Object.values(scorecard.tiers) : [];
-  const passedTiers = tiersList.filter((t) => t.status === 'passed').length;
-  const failedTiers = tiersList.filter((t) => t.status === 'failed').length;
-  const totalTiers = tiersList.length || 4;
-  const isPendingRun = scorecard.status === 'queued' || (passedTiers === 0 && failedTiers === 0);
+  const executedTiers = tiersList.filter((t) => t?.status === 'passed' || t?.status === 'failed');
+  const passedTiers = executedTiers.filter((t) => t.status === 'passed').length;
+  const failedTiers = executedTiers.filter((t) => t.status === 'failed').length;
+  const totalExecutedTiers = executedTiers.length;
+  const isPendingRun = scorecard.status === 'queued' || totalExecutedTiers === 0;
 
-  const mutationScore = scorecard.mutationKillScore?.score ?? scorecard.mutationScore?.score ?? 0;
-  const killedCount = scorecard.mutationKillScore?.killed ?? scorecard.mutationScore?.killed ?? 0;
-  const totalMutants = scorecard.mutationKillScore?.sampled ?? scorecard.mutationScore?.sampled ?? 0;
+  const unitTotal = scorecard.tiers?.unit?.total || 0;
+  const unitPassed = scorecard.tiers?.unit?.passed || 0;
+  const apiTotal = scorecard.tiers?.api?.total || 0;
+  const apiPassed = scorecard.tiers?.api?.passed || 0;
+  const totalCases = unitTotal + apiTotal;
+  const passedCases = unitPassed + apiPassed;
+  const passRate = totalCases > 0 ? Math.round((passedCases / totalCases) * 100) : 0;
 
   const durationLabel =
-    scorecard.totalPipelineDuration ||
-    (scorecard.totalDurationMs ? `${(scorecard.totalDurationMs / 1000).toFixed(1)}s` : '—');
+    scorecard.totalDurationMs > 0
+      ? `${(scorecard.totalDurationMs / 1000).toFixed(1)}s`
+      : '—';
+
+  const p90 = scorecard.latency?.p90 ?? scorecard.tiers?.load?.p90 ?? 0;
+  const rps = scorecard.tiers?.load?.rps ?? 0;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -38,13 +47,13 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {isPendingRun ? 'Not run yet' : `${passedTiers} of ${totalTiers} passed`}
+            {isPendingRun ? 'Not run yet' : `${passedTiers} of ${totalExecutedTiers} tiers passed`}
           </div>
           <p className={`text-xs mt-1 ${failedTiers > 0 ? 'text-rose-400' : 'text-zinc-400'}`}>
             {isPendingRun
-              ? 'Waiting for sandbox execution'
+              ? 'Click Run Checks to execute'
               : failedTiers > 0
-              ? `${failedTiers} issue found · ${durationLabel}`
+              ? `${failedTiers} tier failed · ${durationLabel}`
               : `Ran in ${durationLabel}`}
           </p>
         </div>
@@ -70,44 +79,59 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         </div>
       </button>
 
-      {/* Card 3: Test Quality */}
+      {/* Card 3: Real Pass Rate */}
       <button
         type="button"
         onClick={() => onNavigateToStage?.('test-spec')}
         className="text-left bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 rounded-xl p-4 transition-all flex flex-col justify-between"
       >
         <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
-          <span>Test Quality</span>
-          <ShieldCheck size={15} className={isPendingRun ? 'text-zinc-500' : 'text-emerald-400'} />
+          <span>Unit &amp; API Pass Rate</span>
+          <ShieldCheck
+            size={15}
+            className={
+              isPendingRun
+                ? 'text-zinc-500'
+                : passedCases === totalCases && totalCases > 0
+                ? 'text-emerald-400'
+                : 'text-amber-400'
+            }
+          />
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {isPendingRun || totalMutants === 0 ? 'Pending run' : `${Number(mutationScore).toFixed(0)}% score`}
+            {isPendingRun || totalCases === 0 ? 'Not run yet' : `${passRate}% passed`}
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            {isPendingRun || totalMutants === 0
+            {isPendingRun || totalCases === 0
               ? 'View synthesized tests →'
-              : `Caught ${killedCount} of ${totalMutants} simulated bugs →`}
+              : `${passedCases} of ${totalCases} real checks passed →`}
           </p>
         </div>
       </button>
 
-      {/* Card 4: API Speed */}
+      {/* Card 4: Real Autocannon API Speed */}
       <button
         type="button"
         onClick={() => onCardAction?.('speed')}
         className="text-left bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 rounded-xl p-4 transition-all flex flex-col justify-between"
       >
         <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
-          <span>API Speed</span>
-          <Gauge size={15} className="text-zinc-400" />
+          <span>API Speed (Autocannon)</span>
+          <Gauge size={15} className={p90 > 0 ? 'text-indigo-400' : 'text-zinc-500'} />
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {isPendingRun || !scorecard.latency?.p90 ? '—' : `${scorecard.latency.p90} ms`}
+            {isPendingRun || !scorecard.tiers?.load || scorecard.tiers.load.status === 'pending'
+              ? '—'
+              : `${p90} ms`}
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            {isPendingRun || !scorecard.latency?.p90 ? 'Load benchmark pending' : 'Response time under load'}
+            {isPendingRun || !scorecard.tiers?.load || scorecard.tiers.load.status === 'pending'
+              ? 'Load benchmark not run'
+              : rps > 0
+              ? `p90 latency · ${rps.toLocaleString()} req/s`
+              : 'Measured under live load'}
           </p>
         </div>
       </button>

@@ -19,28 +19,52 @@ export class PullRequestController {
   }
 
   static async getHistoricalRuns(req, res) {
-    const repository = String(req.query.repository || 'szabist-se/ecommerce-express-api');
+    const repository = String(req.query.repository || '');
     const runs = await PullRequestService.listHistoricalRuns(repository);
     res.json({ historicalRuns: runs });
   }
 
+  static async execute(req, res) {
+    const { repository, prNumber, commitSha, branch, author } = req.body || {};
+    if (!repository) {
+      return res.status(400).json({ error: 'repository is required to execute checks.' });
+    }
 
-  static async rerun(req, res) {
-    const { repository, prNumber, commitSha, branch, author } = req.body;
-    const jobId = await PullRequestService.triggerRerun({
-      repository: repository || 'szabist-se/ecommerce-express-api',
-      prNumber: Number(prNumber) || 48,
-      commitSha: commitSha || 'a4f91c28f93e921d0a5b82141512b918ac5d901f',
-      branch: branch || 'feat/checkout-stock-v2',
-      baseBranch: 'main',
-      author: author || 'dev-alinasir',
-      modifiedFiles: ['src/controllers/checkoutController.ts', 'src/middlewares/validateOrder.ts'],
+    const result = await PullRequestService.executeLiveRun({
+      repository,
+      prNumber: Number(prNumber) || 1,
+      commitSha: commitSha || 'HEAD',
+      branch: branch || 'main',
+      author: author || 'developer',
     });
 
-    res.status(202).json({
-      message: 'Pipeline rerun triggered successfully.',
-      jobId,
-      status: 'queued',
+    return res.status(200).json({
+      message: 'Real test execution completed.',
+      status: result.run.status,
+      run: result.run,
+      logs: result.logs,
+    });
+  }
+
+  static async rerun(req, res) {
+    const { repository, prNumber, commitSha, branch, author } = req.body || {};
+    if (!repository) {
+      return res.status(400).json({ error: 'repository is required.' });
+    }
+
+    const result = await PullRequestService.triggerRerun({
+      repository,
+      prNumber: Number(prNumber) || 1,
+      commitSha: commitSha || 'HEAD',
+      branch: branch || 'main',
+      author: author || 'developer',
+    });
+
+    return res.status(200).json({
+      message: 'Real test execution completed.',
+      status: result.run.status,
+      run: result.run,
+      logs: result.logs,
     });
   }
 }

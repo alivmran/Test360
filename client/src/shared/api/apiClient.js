@@ -266,8 +266,11 @@ export const apiClient = {
     return res.json();
   },
 
-  async getSandboxLogs() {
-    const res = await fetch(`${BASE_URL}/sandbox/logs`);
+  async getSandboxLogs(repo, prNumber = null) {
+    const query = new URLSearchParams();
+    if (repo) query.set('repository', repo);
+    if (prNumber) query.set('prNumber', prNumber);
+    const res = await fetch(`${BASE_URL}/sandbox/logs?${query.toString()}`);
     if (!res.ok) throw new Error(`Failed to fetch sandbox logs: ${res.statusText}`);
     return res.json();
   },
@@ -297,14 +300,15 @@ export const apiClient = {
     return res.json();
   },
 
-  // ==================== TRIGGER RE-RUN ====================
+  // ==================== TRIGGER REAL EXECUTION ====================
   async rerunPipeline(payload) {
-    const res = await fetch(`${BASE_URL}/pull-requests/rerun`, {
+    const res = await fetch(`${BASE_URL}/pull-requests/execute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`Failed to trigger pipeline rerun: ${res.statusText}`);
-    return res.json();
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Failed to execute checks: ${res.statusText}`);
+    return data;
   },
 };

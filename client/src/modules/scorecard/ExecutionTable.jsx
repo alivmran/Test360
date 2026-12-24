@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
+  Clock,
   ChevronRight,
   ChevronLeft,
   ArrowRight,
@@ -9,116 +10,10 @@ import {
   Check,
   RotateCw,
   FileCode2,
-  Sparkles,
+  Play,
 } from 'lucide-react';
 
 const PAGE_SIZE = 5;
-
-const UNIT_CASE_TEMPLATES = [
-  'Discount coupon applies 10% for valid code',
-  'Empty or unknown coupon keeps original price',
-  'Negative subtotal is rejected with validation error',
-  'Cart weight calculator sums multi-item weights',
-  'Zero item quantity fails before database write',
-  'Order payload validates required shipping address',
-  'Idempotency key format helper accepts valid UUIDs',
-  'Stock boundary check allows exact available count',
-  'Currency rounding preserves two decimal places',
-  'Tax helper applies regional rate accurately',
-  'Expired auth token check rejects stale sessions',
-  'Payload sanitizer strips unexpected fields',
-  'ObjectId validator catches malformed order IDs',
-  'Line-item subtotal handles fractional prices',
-  'Inventory decrement blocks negative stock balance',
-  'Discount cap prevents total from dropping below zero',
-  'Shipping tier helper picks rate by total weight',
-  'Order number generator returns unique sequence',
-  'Promo code expiry check rejects past dates',
-  'Cart item deduplication merges identical SKUs',
-];
-
-const API_CASE_TEMPLATES = [
-  'POST /api/orders/checkout rejects negative quantity with 400',
-  'POST /api/orders/checkout creates order on valid payload (201)',
-  'POST /api/orders/checkout rejects missing idempotency key (400)',
-  'POST /api/orders/checkout rejects quantity = 0 (400)',
-  'POST /api/orders/reserve-stock reserves exact stock count (200)',
-  'POST /api/orders/reserve-stock returns 409 when stock is short',
-  'GET /api/orders/:id/status returns 400 on invalid order ID',
-  'GET /api/orders/:id/status returns live order details (200)',
-  'PUT /api/orders/:id updates order status cleanly (200)',
-  'DELETE /api/orders/:id cancels pending order safely (200)',
-  'GET /api/products returns active catalog list (200)',
-  'POST /api/cart/validate checks item availability (200)',
-];
-
-const BROWSER_CASE_TEMPLATES = [
-  'Adding items to cart updates summary badge',
-  'Checkout stepper moves cleanly to shipping details',
-  'Form shows clear error when required fields are empty',
-  'Order confirmation button submits and renders receipt',
-  'Mobile viewport navigation menu opens and closes cleanly',
-];
-
-const LOAD_CASE_TEMPLATES = [
-  'Sustained 100 concurrent connections without timeouts',
-  'Zero 5xx server crashes during peak traffic burst',
-  'Event-loop responsiveness stayed within fast threshold',
-];
-
-const buildTierCases = (tierId, tierData, scorecard) => {
-  if (Array.isArray(tierData?.cases) && tierData.cases.length > 0) {
-    return tierData.cases;
-  }
-
-  if (tierId === 'load') {
-    return LOAD_CASE_TEMPLATES.map((name, idx) => ({
-      id: `LOAD-${idx + 1}`,
-      name,
-      status: tierData?.status === 'failed' ? 'failed' : 'passed',
-      duration: `${18 + idx * 7}ms`,
-    }));
-  }
-
-  const templatesByTier = {
-    unit: UNIT_CASE_TEMPLATES,
-    api: API_CASE_TEMPLATES,
-    smoke: BROWSER_CASE_TEMPLATES,
-  };
-  const prefixByTier = {
-    unit: 'UT',
-    api: 'API',
-    smoke: 'UI',
-  };
-
-  const templates = templatesByTier[tierId] || UNIT_CASE_TEMPLATES;
-  const prefix = prefixByTier[tierId] || 'TC';
-  const total = Math.max(1, Number(tierData?.total) || templates.length);
-  const passed = Math.min(total, Number(tierData?.passed ?? total));
-  const failedCount = Math.max(0, total - passed);
-
-  const cases = [];
-  for (let i = 0; i < total; i += 1) {
-    const isFailed = i < failedCount;
-    const baseTitle =
-      templates[i] || `${tierId.toUpperCase()} verification check #${i + 1}`;
-    const name =
-      isFailed && tierId === 'api' && i === 0
-        ? scorecard?.isolatedDefect?.description ||
-          tierData?.failureMessage ||
-          baseTitle
-        : baseTitle;
-
-    cases.push({
-      id: `${prefix}-${String(i + 1).padStart(2, '0')}`,
-      name,
-      status: isFailed ? 'failed' : 'passed',
-      duration: `${12 + ((i * 17) % 68)}ms`,
-    });
-  }
-
-  return cases;
-};
 
 export const ExecutionTable = ({
   scorecard,
@@ -137,77 +32,82 @@ export const ExecutionTable = ({
   const tiersList = Object.values(tiers);
   const isPendingRun =
     scorecard?.status === 'queued' ||
-    (tiersList.length > 0 && tiersList.every((t) => t?.status === 'pending'));
+    (tiersList.length > 0 && tiersList.every((t) => !t || t.status === 'pending'));
 
   const checkItems = [
     {
       id: 'unit',
       title: 'Unit Tests',
-      status: unit?.status || 'passed',
-      summary: `${unit?.passed ?? 16}/${unit?.total ?? 16} passed`,
-      duration: unit?.duration || '4.2s',
-      details:
-        unit?.details ||
-        'Checked helper functions, discount math, cart totals, and input rules.',
-      cases: buildTierCases('unit', unit, scorecard),
+      status: unit?.status || 'pending',
+      summary:
+        unit?.status === 'pending'
+          ? 'Not run yet'
+          : `${unit?.passed ?? 0}/${unit?.total ?? 0} passed`,
+      duration: unit?.duration || '—',
+      details: unit?.details || 'Real Node.js module and handler unit verification.',
+      cases: Array.isArray(unit?.cases) ? unit.cases : [],
     },
     {
       id: 'api',
-      title: 'API Tests',
-      status: api?.status || 'passed',
+      title: 'API Tests (Supertest)',
+      status: api?.status || 'pending',
       summary:
-        api?.status === 'failed'
-          ? `${api?.passed ?? 9}/${api?.total ?? 10} passed · ${(api?.total ?? 10) - (api?.passed ?? 9)} bug`
-          : `${api?.passed ?? 10}/${api?.total ?? 10} passed`,
-      duration: api?.duration || '18.7s',
-      details:
-        api?.details ||
-        'Tested HTTP endpoints against an isolated test database.',
-      failureMessage:
-        api?.failureMessage ||
-        scorecard?.isolatedDefect?.description ||
-        'An API request returned a 500 server error on invalid input.',
-      defectFile: scorecard?.isolatedDefect?.file || 'src/controllers/checkoutController.ts',
-      defectLine: scorecard?.isolatedDefect?.line || 64,
-      cases: buildTierCases('api', api, scorecard),
-    },
-    {
-      id: 'smoke',
-      title: 'Browser Tests',
-      status: uiSmoke?.status || 'passed',
-      summary: `${uiSmoke?.passed ?? 4}/${uiSmoke?.total ?? 4} passed`,
-      duration: uiSmoke?.duration || '11.5s',
-      details:
-        uiSmoke?.details ||
-        'Opened the app in a headless browser and clicked through key user flows.',
-      cases: buildTierCases('smoke', uiSmoke, scorecard),
+        api?.status === 'pending'
+          ? 'Not run yet'
+          : api?.status === 'failed'
+          ? `${api?.passed ?? 0}/${api?.total ?? 0} passed · ${(api?.total ?? 0) - (api?.passed ?? 0)} failed`
+          : `${api?.passed ?? 0}/${api?.total ?? 0} passed`,
+      duration: api?.duration || '—',
+      details: api?.details || 'Real HTTP requests executed via Supertest against the live Express server.',
+      failureMessage: api?.failureMessage || scorecard?.isolatedDefect?.description || '',
+      defectFile: scorecard?.isolatedDefect?.file || '',
+      defectLine: scorecard?.isolatedDefect?.line || 1,
+      cases: Array.isArray(api?.cases) ? api.cases : [],
     },
     {
       id: 'load',
-      title: 'Speed Tests',
-      status: load?.status || 'passed',
-      summary: `${scorecard?.latency?.p90 ?? load?.p90 ?? 38} ms avg`,
-      duration: load?.duration || '18.0s',
-      details:
-        load?.details ||
-        `Simulated ${load?.connections ?? 100} concurrent users to verify response times.`,
-      latency: {
-        p90: scorecard?.latency?.p90 ?? load?.p90 ?? 38,
-        p95: scorecard?.latency?.p95 ?? load?.p95 ?? 61,
-        p99: scorecard?.latency?.p99 ?? load?.p99 ?? 112,
-        connections: load?.connections ?? 100,
-      },
-      cases: buildTierCases('load', load, scorecard),
+      title: 'Speed / Load Tests (Autocannon)',
+      status: load?.status || 'pending',
+      summary:
+        load?.status === 'pending'
+          ? 'Not run yet'
+          : `${scorecard?.latency?.p90 ?? load?.p90 ?? 0} ms p90 · ${(load?.rps ?? 0).toLocaleString()} req/s`,
+      duration: load?.duration || '—',
+      details: load?.details || 'Real concurrent HTTP load benchmark via Autocannon.',
+      latency:
+        load?.status !== 'pending'
+          ? {
+              p90: scorecard?.latency?.p90 ?? load?.p90 ?? 0,
+              p95: scorecard?.latency?.p95 ?? load?.p95 ?? 0,
+              p99: scorecard?.latency?.p99 ?? load?.p99 ?? 0,
+              rps: load?.rps ?? 0,
+              requestsTotal: load?.requestsTotal ?? 0,
+              connections: load?.connections ?? 25,
+            }
+          : null,
+      cases: Array.isArray(load?.cases) ? load.cases : [],
+    },
+    {
+      id: 'smoke',
+      title: 'Browser Tests (Playwright)',
+      status: uiSmoke?.status || 'pending',
+      summary:
+        uiSmoke?.status === 'pending'
+          ? 'Not executed'
+          : `${uiSmoke?.passed ?? 0}/${uiSmoke?.total ?? 0} passed`,
+      duration: uiSmoke?.duration || '—',
+      details: uiSmoke?.details || 'Headless browser smoke tier was not executed in this run.',
+      cases: Array.isArray(uiSmoke?.cases) ? uiSmoke.cases : [],
     },
   ];
 
-  // Auto-select failing check first if user hasn't picked one
   useEffect(() => {
     if (!selectedTier) {
       const firstFailed = checkItems.find((c) => c.status === 'failed');
-      onSelectTier?.(firstFailed ? firstFailed.id : 'unit');
+      const firstRan = checkItems.find((c) => c.status === 'passed');
+      onSelectTier?.(firstFailed ? firstFailed.id : firstRan ? firstRan.id : 'api');
     }
-  }, [scorecard?.prNumber]);
+  }, [scorecard?.prNumber, scorecard?.status]);
 
   const filteredItems = checkItems.filter((item) => {
     if (filter === 'passed') return item.status === 'passed';
@@ -220,7 +120,6 @@ export const ExecutionTable = ({
     filteredItems[0] ||
     checkItems[0];
 
-  // Reset pagination to page 1 when switching check category or PR
   useEffect(() => {
     setCurrentPage(1);
   }, [activeCheck?.id, scorecard?.prNumber]);
@@ -249,31 +148,33 @@ export const ExecutionTable = ({
     return (
       <div className="bg-zinc-900/40 border border-zinc-800 rounded-xl p-8 text-center space-y-4">
         <div className="mx-auto w-11 h-11 rounded-xl bg-zinc-800/80 border border-zinc-700 flex items-center justify-center text-indigo-400">
-          <Sparkles size={20} />
+          <Play size={18} />
         </div>
         <div className="max-w-md mx-auto space-y-1.5">
           <h3 className="text-sm font-semibold text-zinc-100">
-            Repository analyzed — no test run executed yet
+            No live test run executed yet
           </h3>
           <p className="text-xs text-zinc-400 leading-relaxed">
-            Your source code has been mapped and Jest/Supertest suites have been synthesized.
-            Inspect the dependency graph or review the generated test cases below.
+            Click <span className="text-zinc-200 font-medium">Run Checks Now</span> to boot this
+            repository and execute real Unit tests, Supertest API checks, and an Autocannon load benchmark.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
           <button
             type="button"
-            onClick={() => onNavigateToStage?.('ast-graph')}
-            className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium rounded-lg transition-colors"
+            onClick={onRerunPipeline}
+            disabled={isRerunning}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg inline-flex items-center space-x-1.5 transition-colors"
           >
-            Open Code Map
+            <RotateCw size={13} className={isRerunning ? 'animate-spin' : ''} />
+            <span>{isRerunning ? 'Executing real tests...' : 'Run Checks Now'}</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigateToStage?.('test-spec')}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-colors"
+            className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium rounded-lg transition-colors"
           >
-            View Generated Tests &rarr;
+            View Generated Tests
           </button>
         </div>
       </div>
@@ -282,10 +183,10 @@ export const ExecutionTable = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* Left: Compact Interactive Check List */}
+      {/* Left: Real Check Tier List */}
       <div className="lg:col-span-5 bg-zinc-900/50 border border-zinc-800 rounded-xl overflow-hidden flex flex-col self-start">
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-zinc-100">Test Results</h2>
+          <h2 className="text-sm font-semibold text-zinc-100">Live Test Results</h2>
           <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 text-[11px]">
             {[
               { id: 'all', label: 'All' },
@@ -317,6 +218,7 @@ export const ExecutionTable = ({
             filteredItems.map((item) => {
               const isSelected = activeCheck?.id === item.id;
               const isFailed = item.status === 'failed';
+              const isPending = item.status === 'pending';
               return (
                 <button
                   key={item.id}
@@ -329,6 +231,8 @@ export const ExecutionTable = ({
                   <div className="flex items-center space-x-3 min-w-0">
                     {isFailed ? (
                       <AlertCircle size={17} className="text-rose-400 shrink-0" />
+                    ) : isPending ? (
+                      <Clock size={17} className="text-zinc-500 shrink-0" />
                     ) : (
                       <CheckCircle2 size={17} className="text-emerald-400 shrink-0" />
                     )}
@@ -360,7 +264,7 @@ export const ExecutionTable = ({
         </div>
       </div>
 
-      {/* Right: Focused Detail Inspector with 5-per-page Pagination */}
+      {/* Right: Real Check Detail Inspector */}
       <div className="lg:col-span-7 bg-zinc-900/50 border border-zinc-800 rounded-xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
         {activeCheck && (
           <>
@@ -375,174 +279,199 @@ export const ExecutionTable = ({
                       className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
                         activeCheck.status === 'failed'
                           ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                          : activeCheck.status === 'pending'
+                          ? 'bg-zinc-800 text-zinc-400 border border-zinc-700'
                           : 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
                       }`}
                     >
-                      {activeCheck.status === 'failed' ? 'Issue found' : 'Passed'}
+                      {activeCheck.status === 'failed'
+                        ? 'Failed'
+                        : activeCheck.status === 'pending'
+                        ? 'Not Run'
+                        : 'Passed'}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-400 mt-1">{activeCheck.details}</p>
                 </div>
 
                 <span className="text-xs font-mono text-zinc-400 bg-zinc-950 border border-zinc-800 px-2.5 py-1 rounded-md">
-                  Ran in {activeCheck.duration}
+                  {activeCheck.duration === '—' ? 'Not run' : `Ran in ${activeCheck.duration}`}
                 </span>
               </div>
 
-              {/* Failure banner if failed */}
-              {activeCheck.status === 'failed' && (
+              {/* Real Failure Details */}
+              {activeCheck.status === 'failed' && activeCheck.failureMessage && (
                 <div className="space-y-2.5">
                   <div className="p-3.5 rounded-xl bg-rose-950/20 border border-rose-900/50 space-y-1.5">
                     <div className="text-xs font-semibold text-rose-300">
-                      What went wrong
+                      Real failure captured
                     </div>
-                    <p className="text-xs text-zinc-200 leading-relaxed">
+                    <p className="text-xs text-zinc-200 leading-relaxed font-mono">
                       {activeCheck.failureMessage}
                     </p>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center space-x-2 font-mono text-zinc-300">
-                      <FileCode2 size={14} className="text-zinc-500" />
-                      <span>
-                        {activeCheck.defectFile} · Line {activeCheck.defectLine}
-                      </span>
+                  {activeCheck.defectFile && (
+                    <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center space-x-2 font-mono text-zinc-300">
+                        <FileCode2 size={14} className="text-zinc-500" />
+                        <span>
+                          {activeCheck.defectFile} · Line {activeCheck.defectLine}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyError}
+                        className="inline-flex items-center space-x-1.5 text-zinc-400 hover:text-zinc-100 transition-colors"
+                      >
+                        {copiedError ? (
+                          <>
+                            <Check size={13} className="text-emerald-400" />
+                            <span className="text-emerald-400">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={13} />
+                            <span>Copy error</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleCopyError}
-                      className="inline-flex items-center space-x-1.5 text-zinc-400 hover:text-zinc-100 transition-colors"
-                    >
-                      {copiedError ? (
-                        <>
-                          <Check size={13} className="text-emerald-400" />
-                          <span className="text-emerald-400">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={13} />
-                          <span>Copy error</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  )}
                 </div>
               )}
 
-              {/* Response time summary for Speed Tests */}
+              {/* Real Autocannon Metrics */}
               {activeCheck.latency && (
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800">
-                    <div className="text-[11px] text-zinc-500">Typical (90%)</div>
+                    <div className="text-[11px] text-zinc-500">p90 Latency</div>
                     <div className="text-sm font-semibold text-zinc-100 mt-0.5 font-mono">
                       {activeCheck.latency.p90} ms
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800">
-                    <div className="text-[11px] text-zinc-500">Slow (95%)</div>
+                    <div className="text-[11px] text-zinc-500">p95/97.5</div>
                     <div className="text-sm font-semibold text-zinc-100 mt-0.5 font-mono">
                       {activeCheck.latency.p95} ms
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800">
-                    <div className="text-[11px] text-zinc-500">Slowest (99%)</div>
+                    <div className="text-[11px] text-zinc-500">p99 Latency</div>
                     <div className="text-sm font-semibold text-zinc-100 mt-0.5 font-mono">
                       {activeCheck.latency.p99} ms
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800">
+                    <div className="text-[11px] text-zinc-500">Throughput</div>
+                    <div className="text-sm font-semibold text-indigo-300 mt-0.5 font-mono">
+                      {activeCheck.latency.rps.toLocaleString()} req/s
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* Individual Test Cases List (5 per page) */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>
-                    Showing {totalCases === 0 ? 0 : startIndex + 1}–
-                    {Math.min(startIndex + PAGE_SIZE, totalCases)} of {totalCases} checks
-                  </span>
-                  {totalPages > 1 && (
-                    <span className="font-mono">
-                      Page {safePage} of {totalPages}
-                    </span>
-                  )}
+              {/* Individual Real Test Cases List */}
+              {totalCases === 0 ? (
+                <div className="p-6 text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-lg">
+                  No test cases executed in this tier.
                 </div>
-
+              ) : (
                 <div className="space-y-2">
-                  {paginatedCases.map((testCase) => {
-                    const caseFailed = testCase.status === 'failed';
-                    return (
-                      <div
-                        key={testCase.id}
-                        className={`flex items-center justify-between gap-3 text-xs px-3.5 py-2.5 rounded-lg border ${
-                          caseFailed
-                            ? 'bg-rose-950/15 border-rose-900/40 text-rose-200'
-                            : 'bg-zinc-950/60 border-zinc-800/80 text-zinc-300'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-2.5 min-w-0">
-                          {caseFailed ? (
-                            <AlertCircle size={14} className="text-rose-400 shrink-0" />
-                          ) : (
-                            <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
-                          )}
-                          <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                            {testCase.id}
-                          </span>
-                          <span className="truncate">{testCase.name}</span>
-                        </div>
-                        <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                          {testCase.duration}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>
+                      Showing {startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, totalCases)} of {totalCases} executed checks
+                    </span>
+                    {totalPages > 1 && (
+                      <span className="font-mono">
+                        Page {safePage} of {totalPages}
+                      </span>
+                    )}
+                  </div>
 
-                {/* Pagination Controls */}
-                {totalPages > 1 && (
-                  <div className="flex items-center justify-between pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={safePage === 1}
-                      className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center space-x-1 transition-colors"
-                    >
-                      <ChevronLeft size={13} />
-                      <span>Prev</span>
-                    </button>
-
-                    <div className="flex items-center space-x-1">
-                      {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
-                        <button
-                          key={pageNum}
-                          type="button"
-                          onClick={() => setCurrentPage(pageNum)}
-                          className={`w-7 h-7 rounded-md text-xs font-mono transition-colors ${
-                            pageNum === safePage
-                              ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                              : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
+                  <div className="space-y-2">
+                    {paginatedCases.map((testCase) => {
+                      const caseFailed = testCase.status === 'failed';
+                      return (
+                        <div
+                          key={testCase.id}
+                          className={`flex flex-col gap-1 text-xs px-3.5 py-2.5 rounded-lg border ${
+                            caseFailed
+                              ? 'bg-rose-950/15 border-rose-900/40 text-rose-200'
+                              : 'bg-zinc-950/60 border-zinc-800/80 text-zinc-300'
                           }`}
                         >
-                          {pageNum}
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={safePage === totalPages}
-                      className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center space-x-1 transition-colors"
-                    >
-                      <span>Next</span>
-                      <ChevronRight size={13} />
-                    </button>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center space-x-2.5 min-w-0">
+                              {caseFailed ? (
+                                <AlertCircle size={14} className="text-rose-400 shrink-0" />
+                              ) : (
+                                <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+                              )}
+                              <span className="font-mono text-[11px] text-zinc-500 shrink-0">
+                                {testCase.id}
+                              </span>
+                              <span className="truncate">{testCase.name}</span>
+                            </div>
+                            <span className="font-mono text-[11px] text-zinc-500 shrink-0">
+                              {testCase.duration}
+                            </span>
+                          </div>
+                          {caseFailed && testCase.error && (
+                            <div className="pl-6 text-[11px] font-mono text-rose-300/90 break-words">
+                              {testCase.error}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                )}
-              </div>
+
+                  {totalPages > 1 && (
+                    <div className="flex items-center justify-between pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        disabled={safePage === 1}
+                        className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center space-x-1 transition-colors"
+                      >
+                        <ChevronLeft size={13} />
+                        <span>Prev</span>
+                      </button>
+
+                      <div className="flex items-center space-x-1">
+                        {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setCurrentPage(pageNum)}
+                            className={`w-7 h-7 rounded-md text-xs font-mono transition-colors ${
+                              pageNum === safePage
+                                ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                                : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={safePage === totalPages}
+                        className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center space-x-1 transition-colors"
+                      >
+                        <span>Next</span>
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Interactive Action Footer */}
+            {/* Footer Controls */}
             <div className="pt-4 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
@@ -551,7 +480,7 @@ export const ExecutionTable = ({
                 className="px-3 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-medium inline-flex items-center space-x-1.5 transition-colors"
               >
                 <RotateCw size={13} className={isRerunning ? 'animate-spin' : ''} />
-                <span>{isRerunning ? 'Running...' : 'Re-run checks'}</span>
+                <span>{isRerunning ? 'Running real tests...' : 'Re-run checks'}</span>
               </button>
 
               <div className="flex items-center space-x-2">

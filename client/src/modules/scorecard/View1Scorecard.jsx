@@ -15,13 +15,14 @@ import { HistoricalRegressionChart } from './HistoricalRegressionChart';
 export const View1Scorecard = ({
   scorecard,
   historicalRuns = [],
+  executionLogs = [],
   selectedPrNumber,
   onSelectPrNumber,
   onNavigateToStage,
   onRerunPipeline,
   isRerunning,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState('checks'); // 'checks' | 'history' | 'summary'
+  const [activeSubTab, setActiveSubTab] = useState('checks'); // 'checks' | 'logs' | 'history' | 'summary'
   const [selectedTier, setSelectedTier] = useState(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
@@ -41,13 +42,17 @@ export const View1Scorecard = ({
     );
   }
 
-  const isFailed = scorecard.status === 'failed' || scorecard.tiers?.api?.status === 'failed';
+  const isFailed =
+    scorecard.status === 'failed' ||
+    scorecard.tiers?.api?.status === 'failed' ||
+    scorecard.tiers?.unit?.status === 'failed' ||
+    scorecard.tiers?.load?.status === 'failed';
   const isPending = scorecard.status === 'queued';
   const unit = scorecard.tiers?.unit;
   const api = scorecard.tiers?.api;
-  const uiSmoke = scorecard.tiers?.uiSmoke;
-  const speedMs = scorecard.latency?.p90 ?? scorecard.tiers?.load?.p90 ?? 38;
-  const qualityScore = scorecard.mutationKillScore?.score ?? scorecard.mutationScore?.score ?? 85;
+  const load = scorecard.tiers?.load;
+  const speedMs = scorecard.latency?.p90 ?? load?.p90 ?? 0;
+  const qualityScore = scorecard.mutationKillScore?.score ?? scorecard.mutationScore?.score ?? 0;
 
   const sortedPrOptions = [...(historicalRuns || [])].sort((a, b) => b.prNumber - a.prNumber);
 
@@ -79,13 +84,13 @@ export const View1Scorecard = ({
   const markdownSummary = [
     `### Test360 AI Check: ${resolvedVerdictLabel} (PR #${scorecard.prNumber})`,
     includeSuites
-      ? `- **Unit Tests:** ${unit?.passed ?? 16}/${unit?.total ?? 16} passed\n- **API Tests:** ${api?.passed ?? 9}/${api?.total ?? 10} passed\n- **Browser Tests:** ${uiSmoke?.passed ?? 4}/${uiSmoke?.total ?? 4} passed`
+      ? `- **Unit Tests:** ${unit?.passed ?? 0}/${unit?.total ?? 0} passed\n- **API Tests (Supertest):** ${api?.passed ?? 0}/${api?.total ?? 0} passed\n- **Load Tests (Autocannon):** ${load?.passed ?? 0}/${load?.total ?? 0} passed (${load?.rps ?? 0} req/s)`
       : '',
     includeMetrics
-      ? `- **API Speed:** ${speedMs} ms\n- **Test Quality:** ${Number(qualityScore).toFixed(0)}%`
+      ? `- **API Speed (p90):** ${speedMs} ms`
       : '',
     includeIssueDetails && isFailed
-      ? `\n**Issue:** ${api?.failureMessage || scorecard.isolatedDefect?.description || 'Check failed on invalid input.'}`
+      ? `\n**Issue:** ${api?.failureMessage || scorecard.isolatedDefect?.description || 'Check failed during live run.'}`
       : '',
     reviewerNote.trim() ? `\n**Reviewer note:** ${reviewerNote.trim()}` : '',
   ]
@@ -168,6 +173,7 @@ export const View1Scorecard = ({
         <div className="flex items-center space-x-1 bg-zinc-900/80 border border-zinc-800 rounded-lg p-1">
           {[
             { id: 'checks', label: 'Checks' },
+            { id: 'logs', label: `Execution Logs (${executionLogs.length})` },
             { id: 'history', label: `History (${sortedPrOptions.length})` },
             { id: 'summary', label: 'PR Comment' },
           ].map((tab) => (
@@ -206,6 +212,52 @@ export const View1Scorecard = ({
           onRerunPipeline={onRerunPipeline}
           isRerunning={isRerunning}
         />
+      )}
+
+      {activeSubTab === 'logs' && (
+        <div className="bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+            <span className="text-xs font-semibold text-zinc-200">
+              Live Runner Output (Unit · Supertest · Autocannon)
+            </span>
+            <span className="text-[11px] font-mono text-zinc-500">
+              {executionLogs.length} lines captured
+            </span>
+          </div>
+          <div className="p-4 max-h-[420px] overflow-y-auto font-mono text-xs space-y-1">
+            {executionLogs.length === 0 ? (
+              <div className="text-zinc-500 py-8 text-center">
+                No execution logs yet. Click Run Checks to execute tests and capture live output.
+              </div>
+            ) : (
+              executionLogs.map((entry, idx) => (
+                <div key={entry.id || idx} className="flex items-start space-x-2.5 leading-relaxed">
+                  <span className="text-zinc-600 shrink-0">{entry.timestamp}</span>
+                  <span
+                    className={`shrink-0 uppercase text-[10px] px-1.5 py-0.5 rounded ${
+                      entry.stream === 'STDERR'
+                        ? 'bg-rose-500/15 text-rose-300'
+                        : entry.stream === 'SYSTEM'
+                        ? 'bg-indigo-500/15 text-indigo-300'
+                        : 'bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    {entry.stream}
+                  </span>
+                  <span
+                    className={
+                      entry.stream === 'STDERR'
+                        ? 'text-rose-200 break-all'
+                        : 'text-zinc-300 break-all'
+                    }
+                  >
+                    {entry.message}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       )}
 
       {activeSubTab === 'history' && (
@@ -387,11 +439,11 @@ export const View1Scorecard = ({
                         <div className="flex justify-between">
                           <span className="text-zinc-400">Unit Tests</span>
                           <span className="text-emerald-400 font-medium">
-                            {unit?.passed ?? 16} / {unit?.total ?? 16} passed
+                            {unit?.passed ?? 0} / {unit?.total ?? 0} passed
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-zinc-400">API Tests</span>
+                          <span className="text-zinc-400">API Tests (Supertest)</span>
                           <span
                             className={
                               api?.status === 'failed'
@@ -399,13 +451,19 @@ export const View1Scorecard = ({
                                 : 'text-emerald-400 font-medium'
                             }
                           >
-                            {api?.passed ?? 9} / {api?.total ?? 10} passed
+                            {api?.passed ?? 0} / {api?.total ?? 0} passed
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-zinc-400">Browser Tests</span>
-                          <span className="text-emerald-400 font-medium">
-                            {uiSmoke?.passed ?? 4} / {uiSmoke?.total ?? 4} passed
+                          <span className="text-zinc-400">Load Tests (Autocannon)</span>
+                          <span
+                            className={
+                              load?.status === 'failed'
+                                ? 'text-rose-400 font-medium'
+                                : 'text-emerald-400 font-medium'
+                            }
+                          >
+                            {load?.passed ?? 0} / {load?.total ?? 0} passed
                           </span>
                         </div>
                       </>
