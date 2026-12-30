@@ -389,9 +389,16 @@ function makeMockDoc(overrides = {}) {
 function patchMongoose(mg) {
   if (!mg || mg.__test360Patched) return;
   mg.__test360Patched = true;
+  const makeDbError = () => {
+    const err = new Error('Simulated database error (duplicate key / connection fault)');
+    err.code = 11000;
+    err.keyValue = { email: 'qa@test360.dev' };
+    return err;
+  };
   try {
     if (mg.Query?.prototype) {
       mg.Query.prototype.exec = async function () {
+        if (dbMode === 'throw') throw makeDbError();
         const op = this.op || '';
         if (op === 'count' || op === 'countDocuments' || op === 'estimatedDocumentCount') {
           return dbMode === 'empty' ? 0 : 2;
@@ -411,20 +418,27 @@ function patchMongoose(mg) {
     }
     if (mg.Model) {
       mg.Model.create = async function (payload) {
+        if (dbMode === 'throw') throw makeDbError();
         if (Array.isArray(payload)) return payload.map((p) => makeMockDoc(p || {}));
         return makeMockDoc(payload || {});
       };
       mg.Model.insertMany = async function (arr) {
+        if (dbMode === 'throw') throw makeDbError();
         return (arr || []).map((p) => makeMockDoc(p || {}));
       };
       mg.Model.aggregate = async function () {
+        if (dbMode === 'throw') throw makeDbError();
         return dbMode === 'empty' ? [] : [{ _id: 'summary', total: 5000, count: 2 }];
       };
       mg.Model.countDocuments = async function () {
+        if (dbMode === 'throw') throw makeDbError();
         return dbMode === 'empty' ? 0 : 2;
       };
       if (mg.Model.prototype) {
-        mg.Model.prototype.save = async function () { return this; };
+        mg.Model.prototype.save = async function () {
+          if (dbMode === 'throw') throw makeDbError();
+          return this;
+        };
       }
     }
   } catch {}
@@ -591,11 +605,24 @@ const buildProbeInputs = () => [
     req: {
       method: 'GET',
       path: '/',
-      body: { name: 'Court Alpha', courtId: '65f8a1e94f1b2c001a4e8d11', date: '2026-12-15', startTime: '18:00', endTime: '19:00' },
+      body: { name: 'Court Alpha', email: 'qa@test360.dev', password: 'Password#2026', role: 'teacher', courtId: '65f8a1e94f1b2c001a4e8d11', date: '2026-12-15', startTime: '18:00', endTime: '19:00' },
       params: { id: '65f8a1e94f1b2c001a4e8d11', courtId: '65f8a1e94f1b2c001a4e8d11', bookingId: '65f8a1e94f1b2c001a4e8d11' },
       query: { date: '2026-12-15' },
       headers: { authorization: 'Bearer ' + USER_JWT },
-      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'user', email: 'player@test360.dev' },
+      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'teacher', email: 'teacher@test360.dev' },
+    },
+  },
+  {
+    label: 'db_fault_catch_branch',
+    mode: 'throw',
+    req: {
+      method: 'POST',
+      path: '/',
+      body: { name: 'Court Alpha', email: 'qa@test360.dev', password: 'Password#2026', role: 'admin', courtId: '65f8a1e94f1b2c001a4e8d11', feesAmount: 5000, date: '2026-12-15', startTime: '18:00', endTime: '19:00' },
+      params: { id: '65f8a1e94f1b2c001a4e8d11', courtId: '65f8a1e94f1b2c001a4e8d11', bookingId: '65f8a1e94f1b2c001a4e8d11' },
+      query: { date: '2026-12-15', courtId: '65f8a1e94f1b2c001a4e8d11' },
+      headers: { authorization: 'Bearer ' + VALID_JWT },
+      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'admin', email: 'qa@test360.dev' },
     },
   },
 ];
