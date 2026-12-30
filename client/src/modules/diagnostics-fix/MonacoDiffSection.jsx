@@ -54,15 +54,20 @@ export const MonacoDiffSection = ({
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
-      {/* Monaco Diff Canvas */}
-      <div className="flex-1 relative bg-zinc-950">
-        <div className="absolute top-2 left-4 z-10 text-[11px] bg-zinc-900/95 border border-zinc-800 px-2.5 py-0.5 rounded text-zinc-300 pointer-events-none select-none">
-          Current Code ({defectFile || `PR #${prNumber}`})
+      {/* Clean Non-Overlapping Diff Header Bar */}
+      <div className="grid grid-cols-2 bg-zinc-900/90 border-b border-zinc-800 shrink-0 select-none">
+        <div className="px-4 py-2 border-r border-zinc-800 text-xs text-zinc-300 font-medium flex items-center justify-between">
+          <span>Current Code ({defectFile || `PR #${prNumber}`})</span>
+          <span className="text-[11px] text-zinc-500">Read-only</span>
         </div>
-        <div className="absolute top-2 right-4 z-10 text-[11px] bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 rounded text-emerald-300 pointer-events-none select-none font-medium">
-          Suggested Fix (Editable)
+        <div className="px-4 py-2 text-xs text-emerald-300 font-medium flex items-center justify-between">
+          <span>Suggested Fix (Editable)</span>
+          <span className="text-[11px] text-emerald-400/80">Green lines = added</span>
         </div>
+      </div>
 
+      {/* Monaco Diff Canvas */}
+      <div className="flex-1 relative bg-zinc-950 min-h-0">
         <DiffEditor
           height="100%"
           original={originalCode}
@@ -81,7 +86,7 @@ export const MonacoDiffSection = ({
             scrollBeyondLastLine: false,
             lineNumbers: 'on',
             renderSideBySide: true,
-            padding: { top: 28 },
+            padding: { top: 12 },
           }}
         />
       </div>
