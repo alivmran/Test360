@@ -89,14 +89,14 @@ export const ExecutionTable = ({
     },
     {
       id: 'smoke',
-      title: 'Browser Tests (Playwright)',
+      title: 'Browser UI Smoke (Headless Chrome)',
       status: uiSmoke?.status || 'pending',
       summary:
         uiSmoke?.status === 'pending'
-          ? 'Not executed'
+          ? 'Not run yet'
           : `${uiSmoke?.passed ?? 0}/${uiSmoke?.total ?? 0} passed`,
       duration: uiSmoke?.duration || '—',
-      details: uiSmoke?.details || 'Headless browser smoke tier was not executed in this run.',
+      details: uiSmoke?.details || 'Headless Chromium (--disable-dev-shm-usage) browser smoke checks.',
       cases: Array.isArray(uiSmoke?.cases) ? uiSmoke.cases : [],
     },
   ];

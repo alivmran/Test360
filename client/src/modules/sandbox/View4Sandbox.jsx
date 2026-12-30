@@ -16,7 +16,7 @@ export const View4Sandbox = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `test360-sandbox-audit-pr48.log`;
+    a.download = `test360-sandbox-audit-${telemetry?.prNumber || 'live'}.log`;
     a.click();
     URL.revokeObjectURL(url);
   };

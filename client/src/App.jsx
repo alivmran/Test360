@@ -3,6 +3,9 @@ import { SimplifiedHeader } from './modules/layout/SimplifiedHeader';
 import { View1Scorecard } from './modules/scorecard/View1Scorecard';
 import { View2AstGraph } from './modules/ast-graph/View2AstGraph';
 import { View3TestSpec } from './modules/test-spec/View3TestSpec';
+import { View4Sandbox } from './modules/sandbox/View4Sandbox';
+import { View5MutationLoad } from './modules/mutation-load/View5MutationLoad';
+import { View6DiagnosticsFix } from './modules/diagnostics-fix/View6DiagnosticsFix';
 import { RepositoriesView } from './modules/repositories/RepositoriesView';
 import { ProfileAuthView } from './modules/profile/ProfileAuthView';
 import { LandingPage } from './modules/landing/LandingPage';
@@ -36,6 +39,9 @@ export const App = () => {
   const [prScorecard, setPrScorecard] = useState(null);
   const [historicalRuns, setHistoricalRuns] = useState([]);
   const [executionLogs, setExecutionLogs] = useState([]);
+  const [sandboxTelemetry, setSandboxTelemetry] = useState(null);
+  const [mutationReport, setMutationReport] = useState({ summary: {}, mutants: [], autocannonMetrics: [] });
+  const [defectTriage, setDefectTriage] = useState(null);
   const [astNodes, setAstNodes] = useState([]);
   const [astEdges, setAstEdges] = useState([]);
   const [testCases, setTestCases] = useState([]);
@@ -104,21 +110,24 @@ export const App = () => {
         .catch(() => null);
       setPrScorecard(prRes?.run || null);
 
-      const histRes = await apiClient.getHistoricalRuns(activeRepo).catch(() => null);
+      const prNum = prRes?.run?.prNumber || selectedPrNumber;
+
+      const [histRes, sandboxRes, mutRes, diagRes, astRes, specRes] = await Promise.all([
+        apiClient.getHistoricalRuns(activeRepo).catch(() => null),
+        apiClient.getSandboxTelemetry(activeRepo, prNum).catch(() => null),
+        apiClient.getMutationReport(activeRepo, prNum).catch(() => null),
+        apiClient.getDefectTriage(activeRepo, prNum).catch(() => null),
+        apiClient.getAstCallGraph(activeRepo).catch(() => null),
+        apiClient.getTestSpecMatrix(activeRepo, selectedPrNumber).catch(() => null),
+      ]);
+
       setHistoricalRuns(histRes?.historicalRuns || []);
-
-      const logRes = await apiClient
-        .getSandboxLogs(activeRepo, prRes?.run?.prNumber || selectedPrNumber)
-        .catch(() => null);
-      setExecutionLogs(logRes?.logs || []);
-
-      const astRes = await apiClient.getAstCallGraph(activeRepo).catch(() => null);
+      setSandboxTelemetry(sandboxRes || null);
+      setExecutionLogs(sandboxRes?.logs || []);
+      setMutationReport(mutRes || { summary: {}, mutants: [], autocannonMetrics: [] });
+      setDefectTriage(diagRes?.defect || null);
       setAstNodes(astRes?.nodes || []);
       setAstEdges(astRes?.edges || []);
-
-      const specRes = await apiClient
-        .getTestSpecMatrix(activeRepo, selectedPrNumber)
-        .catch(() => null);
       setTestCases(specRes?.testCases || []);
       setTemplates(specRes?.templates || null);
       setRawJsonMatrix(specRes?.rawJsonMatrix || null);
@@ -284,7 +293,7 @@ export const App = () => {
         onSignOut={handleSignOut}
       />
 
-      <main className={`flex-1 ${currentTab === 'ast-graph' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto'} bg-zinc-950`}>
+      <main className={`flex-1 ${['ast-graph', 'sandbox', 'diagnostics-fix'].includes(currentTab) ? 'overflow-hidden flex flex-col' : 'overflow-y-auto'} bg-zinc-950`}>
         {currentTab === 'overview' && (
           <View1Scorecard
             scorecard={prScorecard}
@@ -310,6 +319,40 @@ export const App = () => {
             rawJsonMatrix={rawJsonMatrix}
             onSynthesize={handleSynthesizeTests}
             onExport={handleExportTests}
+          />
+        )}
+
+        {currentTab === 'sandbox' && (
+          <View4Sandbox
+            logs={executionLogs}
+            selfHealingSteps={sandboxTelemetry?.selfHealingIterations || sandboxTelemetry?.selfHealingSteps || []}
+            telemetry={sandboxTelemetry || {}}
+            onNavigateToStage={setCurrentTab}
+            onRerunPipeline={handleRerunPipeline}
+            isRerunning={isRerunning}
+          />
+        )}
+
+        {currentTab === 'mutation-load' && (
+          <View5MutationLoad
+            mutants={mutationReport?.mutants || []}
+            autocannonMetrics={mutationReport?.autocannonMetrics || []}
+            onRerunPipeline={handleRerunPipeline}
+            isRerunning={isRerunning}
+          />
+        )}
+
+        {currentTab === 'diagnostics-fix' && (
+          <View6DiagnosticsFix
+            originalCode={defectTriage?.originalCode || ''}
+            repairedCode={defectTriage?.repairedCode || ''}
+            defect={defectTriage}
+            actorRole={currentUser?.role || 'developer'}
+            repository={selectedRepo}
+            prNumber={prScorecard?.prNumber || 1}
+            onRepairApplied={loadData}
+            onRerunPipeline={handleRerunPipeline}
+            isRerunning={isRerunning}
           />
         )}
 

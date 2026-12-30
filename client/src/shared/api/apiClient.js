@@ -259,9 +259,11 @@ export const apiClient = {
 
 
   // ==================== SANDBOX TELEMETRY ====================
-  async getSandboxTelemetry(repo, prNumber = 48) {
-    const encodedRepo = encodeURIComponent(repo);
-    const res = await fetch(`${BASE_URL}/sandbox/telemetry?repository=${encodedRepo}&prNumber=${prNumber}`);
+  async getSandboxTelemetry(repo, prNumber = null) {
+    const query = new URLSearchParams();
+    if (repo) query.set('repository', repo);
+    if (prNumber) query.set('prNumber', prNumber);
+    const res = await fetch(`${BASE_URL}/sandbox/telemetry?${query.toString()}`);
     if (!res.ok) throw new Error(`Failed to fetch sandbox telemetry: ${res.statusText}`);
     return res.json();
   },
@@ -276,16 +278,21 @@ export const apiClient = {
   },
 
   // ==================== MUTATIONS & LOAD ====================
-  async getMutationReport(repo, prNumber = 48) {
-    const encodedRepo = encodeURIComponent(repo);
-    const res = await fetch(`${BASE_URL}/mutations/report?repository=${encodedRepo}&prNumber=${prNumber}`);
+  async getMutationReport(repo, prNumber = null) {
+    const query = new URLSearchParams();
+    if (repo) query.set('repository', repo);
+    if (prNumber) query.set('prNumber', prNumber);
+    const res = await fetch(`${BASE_URL}/mutations/report?${query.toString()}`);
     if (!res.ok) throw new Error(`Failed to fetch mutation report: ${res.statusText}`);
     return res.json();
   },
 
   // ==================== DIAGNOSTICS & REPAIR ====================
-  async getDefectTriage() {
-    const res = await fetch(`${BASE_URL}/diagnostics/triage`);
+  async getDefectTriage(repo, prNumber = null) {
+    const query = new URLSearchParams();
+    if (repo) query.set('repository', repo);
+    if (prNumber) query.set('prNumber', prNumber);
+    const res = await fetch(`${BASE_URL}/diagnostics/triage?${query.toString()}`);
     if (!res.ok) throw new Error(`Failed to fetch defect triage: ${res.statusText}`);
     return res.json();
   },

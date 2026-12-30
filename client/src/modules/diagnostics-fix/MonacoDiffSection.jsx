@@ -1,44 +1,49 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
-import { 
-  ShieldCheck, 
-  GitCommit, 
-  Check, 
-  CheckCircle2, 
-  RotateCw 
-} from 'lucide-react';
+import { ShieldCheck, GitCommit, Check, RotateCw } from 'lucide-react';
 import { apiClient } from '../../shared/api/apiClient';
 
 export const MonacoDiffSection = ({
   originalCode,
   repairedCode,
-  repository = 'szabist-se/ecommerce-express-api',
-  prNumber = 48,
+  defectFile = '',
+  repository = '',
+  prNumber = 1,
   onRepairApplied,
+  onRerunPipeline,
+  isRerunning,
 }) => {
   const [commitMessage, setCommitMessage] = useState(
-    'fix(checkout): validate item quantity > 0 before stock reservation'
+    `fix(${defectFile ? defectFile.split('/').pop() : 'api'}): add input validation guard for isolated defect`
   );
   const [isApplying, setIsApplying] = useState(false);
-  const [appliedSuccess, setAppliedSuccess] = useState(false);
+  const [appliedInfo, setAppliedInfo] = useState(null);
+  const [applyError, setApplyError] = useState('');
+  const modifiedEditorRef = useRef(null);
+
+  useEffect(() => {
+    setAppliedInfo(null);
+    setApplyError('');
+    setCommitMessage(
+      `fix(${defectFile ? defectFile.split('/').pop() : 'api'}): add input validation guard for isolated defect`
+    );
+  }, [defectFile, repository, prNumber]);
 
   const handleApplyFix = async () => {
     setIsApplying(true);
+    setApplyError('');
     try {
-      await apiClient.applyOneClickRepair({
+      const latestPatch = modifiedEditorRef.current?.getValue?.() || repairedCode;
+      const res = await apiClient.applyOneClickRepair({
         repository,
         prNumber,
         commitMessage,
-        repairedCodePatch: repairedCode,
+        repairedCodePatch: latestPatch,
       });
-      setAppliedSuccess(true);
-      if (onRepairApplied) {
-        onRepairApplied();
-      }
+      setAppliedInfo(res);
+      if (onRepairApplied) onRepairApplied();
     } catch (err) {
-      console.error('Error applying repair:', err);
-      // Still set success visual feedback if network error
-      setAppliedSuccess(true);
+      setApplyError(err.message || 'Could not apply repair patch.');
     } finally {
       setIsApplying(false);
     }
@@ -49,7 +54,7 @@ export const MonacoDiffSection = ({
       {/* Monaco Diff Canvas */}
       <div className="flex-1 relative bg-zinc-950">
         <div className="absolute top-2 left-4 z-10 text-[10px] font-mono bg-zinc-900/90 border border-zinc-800 px-2 py-0.5 rounded text-zinc-400 pointer-events-none select-none">
-          Original Branch Code (PR #{prNumber})
+          Original File: {defectFile || `PR #${prNumber}`}
         </div>
         <div className="absolute top-2 right-4 z-10 text-[10px] font-mono bg-semantic-emerald/10 border border-semantic-emerald/30 px-2 py-0.5 rounded text-semantic-emerald pointer-events-none select-none font-semibold">
           Recommended Repair Patch (Editable)
@@ -61,6 +66,9 @@ export const MonacoDiffSection = ({
           modified={repairedCode}
           language="javascript"
           theme="vs-dark"
+          onMount={(editor) => {
+            modifiedEditorRef.current = editor.getModifiedEditor();
+          }}
           options={{
             readOnly: false,
             originalEditable: false,
@@ -81,49 +89,65 @@ export const MonacoDiffSection = ({
           <div className="flex items-center space-x-2 text-xs font-mono text-zinc-400">
             <ShieldCheck size={16} strokeWidth={1.5} className="text-zinc-500 shrink-0" />
             <span>
-              <strong className="text-zinc-300">Governance Notice:</strong> Fixes are never merged automatically. Repairs are committed to the PR branch in MongoDB only upon explicit developer approval.
+              <strong className="text-zinc-300">Governance:</strong>{' '}
+              {applyError ? (
+                <span className="text-rose-400">{applyError}</span>
+              ) : appliedInfo ? (
+                <span className="text-semantic-emerald">{appliedInfo.message}</span>
+              ) : (
+                'Fixes are never merged automatically. Patches are written only upon explicit developer approval.'
+              )}
             </span>
           </div>
 
-          <div className="flex items-center space-x-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="relative">
               <GitCommit size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
               <input
                 type="text"
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
-                className="bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs font-mono rounded pl-7 pr-3 py-1.5 w-80 focus:outline-none focus:border-zinc-600"
+                className="bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs font-mono rounded pl-7 pr-3 py-1.5 w-72 focus:outline-none focus:border-zinc-600"
               />
             </div>
 
             <button
               onClick={handleApplyFix}
-              disabled={isApplying || appliedSuccess}
+              disabled={isApplying || Boolean(appliedInfo)}
               className={`px-4 py-1.5 rounded text-xs font-mono font-medium flex items-center space-x-1.5 border transition-colors ${
-                appliedSuccess
+                appliedInfo
                   ? 'bg-semantic-emerald text-zinc-950 border-semantic-emerald font-bold'
                   : isApplying
                   ? 'bg-zinc-800 text-zinc-400 border-zinc-700 cursor-not-allowed'
                   : 'bg-zinc-50 text-zinc-950 hover:bg-zinc-200 border-zinc-200 font-semibold shadow-sm'
               }`}
             >
-              {appliedSuccess ? (
+              {appliedInfo ? (
                 <>
                   <Check size={13} strokeWidth={2} />
-                  <span>Committed to PR #{prNumber} via Octokit</span>
+                  <span>Patch Applied</span>
                 </>
               ) : isApplying ? (
                 <>
                   <RotateCw size={13} className="animate-spin" />
-                  <span>Pushing Commit...</span>
+                  <span>Applying Patch...</span>
                 </>
               ) : (
-                <>
-                  <CheckCircle2 size={13} strokeWidth={1.5} />
-                  <span>Approve &amp; Apply One-Click Repair</span>
-                </>
+                <span>Approve &amp; Apply Repair</span>
               )}
             </button>
+
+            {appliedInfo && onRerunPipeline && (
+              <button
+                type="button"
+                onClick={onRerunPipeline}
+                disabled={isRerunning}
+                className="px-3.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-semibold inline-flex items-center space-x-1.5"
+              >
+                <RotateCw size={13} className={isRerunning ? 'animate-spin' : ''} />
+                <span>{isRerunning ? 'Verifying...' : 'Re-run Checks'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

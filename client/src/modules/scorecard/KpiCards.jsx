@@ -79,20 +79,20 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         </div>
       </button>
 
-      {/* Card 3: Real Pass Rate */}
+      {/* Card 3: Real Mutation Kill Score (or Pass Rate) */}
       <button
         type="button"
-        onClick={() => onNavigateToStage?.('test-spec')}
+        onClick={() => onNavigateToStage?.('mutation-load')}
         className="text-left bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 rounded-xl p-4 transition-all flex flex-col justify-between"
       >
         <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
-          <span>Unit &amp; API Pass Rate</span>
+          <span>{(scorecard.mutationScore?.sampled || 0) > 0 ? 'Mutation Kill Score' : 'Unit & API Pass Rate'}</span>
           <ShieldCheck
             size={15}
             className={
               isPendingRun
                 ? 'text-zinc-500'
-                : passedCases === totalCases && totalCases > 0
+                : (scorecard.mutationScore?.score || passRate) >= 70
                 ? 'text-emerald-400'
                 : 'text-amber-400'
             }
@@ -100,11 +100,19 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         </div>
         <div>
           <div className="text-xl font-bold text-zinc-100">
-            {isPendingRun || totalCases === 0 ? 'Not run yet' : `${passRate}% passed`}
+            {isPendingRun
+              ? 'Not run yet'
+              : (scorecard.mutationScore?.sampled || 0) > 0
+              ? `${Number(scorecard.mutationScore.score).toFixed(1)}% killed`
+              : totalCases > 0
+              ? `${passRate}% passed`
+              : 'Not run yet'}
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            {isPendingRun || totalCases === 0
+            {isPendingRun
               ? 'View synthesized tests →'
+              : (scorecard.mutationScore?.sampled || 0) > 0
+              ? `Killed ${scorecard.mutationScore.killed} of ${scorecard.mutationScore.sampled} AST mutants →`
               : `${passedCases} of ${totalCases} real checks passed →`}
           </p>
         </div>

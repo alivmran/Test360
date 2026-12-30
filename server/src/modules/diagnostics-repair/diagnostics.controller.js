@@ -1,29 +1,38 @@
 import { DiagnosticsService } from './diagnostics.service.js';
 
 export class DiagnosticsController {
-  static async getTriage(_req, res) {
-    const defect = DiagnosticsService.getDefectDetails();
+  static async getTriage(req, res) {
+    const repository = req.query.repository || '';
+    const prNumber = req.query.prNumber ? Number(req.query.prNumber) : null;
+    const defect = await DiagnosticsService.getDefectDetails(repository, prNumber);
     res.json({ defect });
   }
 
   static async approveRepair(req, res) {
-    const { repository, prNumber, commitSha, commitMessage, repairedCodePatch } = req.body;
+    const { repository, prNumber, commitSha, commitMessage, repairedCodePatch } = req.body || {};
 
     if (!commitMessage) {
       return res.status(400).json({ error: 'Commit message is required for developer governance.' });
     }
+    if (!repository) {
+      return res.status(400).json({ error: 'repository is required.' });
+    }
 
     const result = await DiagnosticsService.applyOneClickRepair({
-      repository: repository || 'szabist-se/ecommerce-express-api',
-      prNumber: prNumber || 48,
-      commitSha: commitSha || 'a4f91c28f93e921d',
+      repository,
+      prNumber: Number(prNumber) || 1,
+      commitSha: commitSha || 'HEAD',
       commitMessage,
       repairedCodePatch,
     });
 
     res.json({
-      message: 'Repair successfully committed to PR branch.',
+      message: result.appliedToDisk
+        ? `Repair patch written to ${result.patchedFilePath}. Re-run checks to verify the fix.`
+        : 'Repair patch recorded for PR branch.',
       newCommitSha: result.commitSha,
+      appliedToDisk: result.appliedToDisk,
+      patchedFilePath: result.patchedFilePath,
       status: result.status,
     });
   }

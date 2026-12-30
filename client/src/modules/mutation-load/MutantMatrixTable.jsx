@@ -19,10 +19,12 @@ export const MutantMatrixTable = ({ mutants = [] }) => {
         <div>
           <h2 className="text-xs font-mono font-semibold tracking-wide text-zinc-200 uppercase flex items-center space-x-1.5">
             <Zap size={14} strokeWidth={1.5} className="text-semantic-emerald" />
-            <span>AST Mutation Verification Matrix ({mutants?.length || 20} Representative Mutants)</span>
+            <span>AST Mutation Verification Matrix ({mutants?.length || 0} Sampled Mutants)</span>
           </h2>
           <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
-            Mutants synthesized via AST node replacement in traversed PR files &bull; Queried from MongoDB
+            {mutants?.length > 0
+              ? 'Mutants synthesized via @babel/parser & @babel/generator in blast-radius files'
+              : 'No AST mutants evaluated yet — click Run Checks to run mutation testing'}
           </p>
         </div>
 
