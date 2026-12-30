@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Layers, Braces, Sparkles, Download, CheckCircle2, AlertCircle, Cpu } from 'lucide-react';
+import { Layers, Braces, Sparkles, Play, RotateCw, Download, CheckCircle2, AlertCircle, Cpu, ArrowRight } from 'lucide-react';
 import { HybridMatrixTable } from './HybridMatrixTable';
 import { TemplateOutputViewer } from './TemplateOutputViewer';
 import { apiClient } from '../../shared/api/apiClient';
@@ -20,6 +20,9 @@ export const View3TestSpec = ({
   templates = {},
   rawJsonMatrix = '',
   onSynthesize,
+  onRunTests,
+  isRunningTests = false,
+  onNavigateToOverview,
   onExport,
 }) => {
   const [showRawJson, setShowRawJson] = useState(false);
@@ -66,12 +69,27 @@ export const View3TestSpec = ({
         res?.slmStatus?.mode === 'ollama-live' ? 'Ollama Live' : 'BVA + Fallback';
       setBanner({
         type: 'success',
-        text: `${res?.message || 'Tests synthesized.'} (${modeLabel})`,
+        text: `${res?.message || 'Test cases generated.'} (${modeLabel})`,
       });
     } catch (err) {
-      setBanner({ type: 'error', text: err.message || 'Could not synthesize tests.' });
+      setBanner({ type: 'error', text: err.message || 'Could not generate test cases.' });
     } finally {
       setIsSynthesizing(false);
+    }
+  };
+
+  const handleRunTestsClick = async () => {
+    if (!onRunTests || isRunningTests) return;
+    setBanner(null);
+    try {
+      await onRunTests();
+      setBanner({
+        type: 'success',
+        text: 'All tests finished executing against the repository.',
+        showOverviewLink: true,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message || 'Could not run tests.' });
     }
   };
 
@@ -131,11 +149,27 @@ export const View3TestSpec = ({
             <button
               type="button"
               onClick={handleSynthesizeClick}
-              disabled={isSynthesizing}
+              disabled={isSynthesizing || isRunningTests}
               className="px-3 py-1.5 text-xs rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium flex items-center space-x-1.5 transition-colors"
             >
               <Sparkles size={13} className={isSynthesizing ? 'animate-spin' : ''} />
-              <span>{isSynthesizing ? 'Synthesizing...' : 'Synthesize Tests'}</span>
+              <span>{isSynthesizing ? 'Generating...' : 'Generate Test Cases'}</span>
+            </button>
+          )}
+
+          {onRunTests && (
+            <button
+              type="button"
+              onClick={handleRunTestsClick}
+              disabled={isRunningTests || isSynthesizing}
+              className="px-3 py-1.5 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-medium flex items-center space-x-1.5 transition-colors"
+            >
+              {isRunningTests ? (
+                <RotateCw size={13} className="animate-spin" />
+              ) : (
+                <Play size={13} />
+              )}
+              <span>{isRunningTests ? 'Running Tests...' : 'Run Tests'}</span>
             </button>
           )}
 
@@ -183,13 +217,25 @@ export const View3TestSpec = ({
             )}
             <span>{banner.text}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-zinc-400 hover:text-zinc-200 ml-4"
-          >
-            &times;
-          </button>
+          <div className="flex items-center space-x-3 ml-4 shrink-0">
+            {banner.showOverviewLink && onNavigateToOverview && (
+              <button
+                type="button"
+                onClick={onNavigateToOverview}
+                className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-medium inline-flex items-center space-x-1 transition-colors"
+              >
+                <span>View Results</span>
+                <ArrowRight size={12} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="text-zinc-400 hover:text-zinc-200"
+            >
+              &times;
+            </button>
+          </div>
         </div>
       )}
 

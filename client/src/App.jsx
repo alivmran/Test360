@@ -365,6 +365,9 @@ export const App = () => {
             templates={templates}
             rawJsonMatrix={rawJsonMatrix}
             onSynthesize={handleSynthesizeTests}
+            onRunTests={handleRerunPipeline}
+            isRunningTests={isRerunning}
+            onNavigateToOverview={() => setCurrentTab('overview')}
             onExport={handleExportTests}
           />
         )}
