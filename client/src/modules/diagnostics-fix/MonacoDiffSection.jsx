@@ -1,7 +1,30 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { DiffEditor } from '@monaco-editor/react';
+import Editor, { DiffEditor } from '@monaco-editor/react';
 import { ShieldCheck, Check, Copy, RotateCw } from 'lucide-react';
 import { apiClient } from '../../shared/api/apiClient';
+
+/**
+ * Returns 1-indexed line numbers in `modified` that were newly added/changed compared to `original`.
+ */
+function findAddedLineNumbers(original = '', modified = '') {
+  const origLines = String(original).replace(/\r\n/g, '\n').split('\n');
+  const modLines = String(modified).replace(/\r\n/g, '\n').split('\n');
+  const origCounts = new Map();
+  for (const l of origLines) origCounts.set(l, (origCounts.get(l) || 0) + 1);
+
+  const added = [];
+  const remaining = new Map(origCounts);
+  for (let i = 0; i < modLines.length; i += 1) {
+    const line = modLines[i];
+    const count = remaining.get(line) || 0;
+    if (count > 0) {
+      remaining.set(line, count - 1);
+    } else if (line.trim().length > 0) {
+      added.push(i + 1);
+    }
+  }
+  return added;
+}
 
 export const MonacoDiffSection = ({
   originalCode,
@@ -17,13 +40,37 @@ export const MonacoDiffSection = ({
   const [appliedInfo, setAppliedInfo] = useState(null);
   const [applyError, setApplyError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [sideBySide, setSideBySide] = useState(true);
+  const [viewMode, setViewMode] = useState('split'); // 'split' | 'inline'
   const modifiedEditorRef = useRef(null);
+  const monacoRef = useRef(null);
+  const decorationsRef = useRef([]);
 
   useEffect(() => {
     setAppliedInfo(null);
     setApplyError('');
   }, [defectFile, repository, prNumber, repairedCode]);
+
+  const applyAddedLineHighlights = () => {
+    const ed = modifiedEditorRef.current;
+    const monaco = monacoRef.current;
+    if (!ed || !monaco || viewMode !== 'split') return;
+    const addedLines = findAddedLineNumbers(originalCode, repairedCode);
+    decorationsRef.current = ed.deltaDecorations(
+      decorationsRef.current,
+      addedLines.map((ln) => ({
+        range: new monaco.Range(ln, 1, ln, 1),
+        options: {
+          isWholeLine: true,
+          className: 'test360-added-line',
+          linesDecorationsClassName: 'test360-added-gutter',
+        },
+      }))
+    );
+  };
+
+  useEffect(() => {
+    applyAddedLineHighlights();
+  }, [originalCode, repairedCode, viewMode]);
 
   const handleCopyCode = () => {
     const latest = modifiedEditorRef.current?.getValue?.() || repairedCode || '';
@@ -53,28 +100,40 @@ export const MonacoDiffSection = ({
     }
   };
 
+  const commonEditorOptions = {
+    fontSize: 12,
+    fontFamily: 'JetBrains Mono',
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    lineNumbers: 'on',
+    wordWrap: 'on',
+    renderOverviewRuler: false,
+    overviewRulerLanes: 0,
+    padding: { top: 12 },
+  };
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
-      {/* Clean Non-Overlapping Diff Header Bar */}
+      {/* Clean Header Bar */}
       <div className="grid grid-cols-2 bg-zinc-900/90 border-b border-zinc-800 shrink-0 select-none">
         <div className="px-4 py-2 border-r border-zinc-800 text-xs text-zinc-300 font-medium flex items-center justify-between">
           <span>Current Code ({defectFile || `PR #${prNumber}`})</span>
-          <span className="text-[11px] text-zinc-500">Unchanged original</span>
+          <span className="text-[11px] text-zinc-500">Original file</span>
         </div>
         <div className="px-4 py-2 text-xs text-emerald-300 font-medium flex items-center justify-between gap-2">
           <span>Suggested Fix (Editable) · Green = added lines</span>
           <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded p-0.5 text-[11px]">
             <button
               type="button"
-              onClick={() => setSideBySide(true)}
-              className={`px-2 py-0.5 rounded transition-colors ${sideBySide ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+              onClick={() => setViewMode('split')}
+              className={`px-2 py-0.5 rounded transition-colors ${viewMode === 'split' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
             >
               Side-by-Side
             </button>
             <button
               type="button"
-              onClick={() => setSideBySide(false)}
-              className={`px-2 py-0.5 rounded transition-colors ${!sideBySide ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+              onClick={() => setViewMode('inline')}
+              className={`px-2 py-0.5 rounded transition-colors ${viewMode === 'inline' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
             >
               Inline
             </button>
@@ -82,36 +141,62 @@ export const MonacoDiffSection = ({
         </div>
       </div>
 
-      {/* Monaco Diff Canvas */}
+      {/* Code Comparison Canvas */}
       <div className="flex-1 relative bg-zinc-950 min-h-0">
-        <DiffEditor
-          height="100%"
-          original={originalCode}
-          modified={repairedCode}
-          language="javascript"
-          theme="vs-dark"
-          onMount={(editor) => {
-            modifiedEditorRef.current = editor.getModifiedEditor();
-            editor.getOriginalEditor()?.updateOptions({ wordWrap: 'on', wrappingStrategy: 'advanced' });
-            editor.getModifiedEditor()?.updateOptions({ wordWrap: 'on', wrappingStrategy: 'advanced' });
-          }}
-          options={{
-            readOnly: false,
-            originalEditable: false,
-            fontSize: 12,
-            fontFamily: 'JetBrains Mono',
-            minimap: { enabled: false },
-            scrollBeyondLastLine: false,
-            lineNumbers: 'on',
-            renderSideBySide: sideBySide,
-            wordWrap: 'on',
-            diffWordWrap: 'on',
-            wordWrapOverride1: 'on',
-            wordWrapOverride2: 'on',
-            renderOverviewRuler: false,
-            padding: { top: 12 },
-          }}
-        />
+        {viewMode === 'split' ? (
+          <div className="grid grid-cols-2 h-full w-full">
+            {/* Left: Continuous Read-Only Original Code (Zero alignment gaps or boxes!) */}
+            <div className="h-full border-r border-zinc-800 min-w-0">
+              <Editor
+                height="100%"
+                value={originalCode}
+                language="javascript"
+                theme="vs-dark"
+                options={{
+                  ...commonEditorOptions,
+                  readOnly: true,
+                }}
+              />
+            </div>
+
+            {/* Right: Editable Suggested Fix with Green Highlights on Added Lines */}
+            <div className="h-full min-w-0">
+              <Editor
+                height="100%"
+                value={repairedCode}
+                language="javascript"
+                theme="vs-dark"
+                onMount={(editor, monaco) => {
+                  modifiedEditorRef.current = editor;
+                  monacoRef.current = monaco;
+                  applyAddedLineHighlights();
+                }}
+                options={{
+                  ...commonEditorOptions,
+                  readOnly: false,
+                }}
+              />
+            </div>
+          </div>
+        ) : (
+          <DiffEditor
+            height="100%"
+            original={originalCode}
+            modified={repairedCode}
+            language="javascript"
+            theme="vs-dark"
+            onMount={(editor) => {
+              modifiedEditorRef.current = editor.getModifiedEditor();
+            }}
+            options={{
+              ...commonEditorOptions,
+              readOnly: false,
+              originalEditable: false,
+              renderSideBySide: false,
+              diffWordWrap: 'on',
+            }}
+          />
+        )}
       </div>
 
       {/* Clear, Honest Bottom Action Bar */}
