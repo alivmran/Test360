@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PullRequestRun } from '../pull-requests/pr-run.model.js';
 import { Repository } from '../repositories/repository.model.js';
+import { synthesizeDeterministicPatch } from '../docker-sandbox/test-runner.service.js';
 import { logger } from '../../shared/utils/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,6 +22,26 @@ export class DiagnosticsService {
     }
 
     const d = run.isolatedDefect;
+    let originalCode = d.originalCode || '';
+    let repairedCode = d.repairedCode || '';
+    let changeSummary = '';
+
+    // Upgrade legacy comment-only or identical patches automatically on read
+    const needsFreshPatch =
+      originalCode &&
+      (!repairedCode ||
+        repairedCode === originalCode ||
+        repairedCode.startsWith('// Test360 AI Suggested Repair Patch'));
+
+    if (needsFreshPatch) {
+      const synth = synthesizeDeterministicPatch(originalCode, d);
+      repairedCode = synth.code;
+      changeSummary = synth.changeSummary;
+    } else if (originalCode) {
+      const synth = synthesizeDeterministicPatch(originalCode, d);
+      changeSummary = synth.changeSummary;
+    }
+
     return {
       repository: run.repository,
       prNumber: run.prNumber,
@@ -32,8 +53,9 @@ export class DiagnosticsService {
       plainEnglishExplanation: d.description || '',
       description: d.description || '',
       stderrSnippet: d.stderrSnippet || d.description || '',
-      originalCode: d.originalCode || '',
-      repairedCode: d.repairedCode || '',
+      originalCode,
+      repairedCode,
+      changeSummary,
       status: run.status,
     };
   }

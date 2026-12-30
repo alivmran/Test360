@@ -82,21 +82,40 @@ const runCommand = (cmd, args, cwd, timeoutMs = 60000) =>
  * Synthesizes a concrete, safe JavaScript repair patch for a genuinely failing target file
  * so the Monaco Diff Editor always displays a real, compilable diff against the actual file.
  */
-function synthesizeDeterministicPatch(originalCode, defect) {
-  if (!originalCode) return '';
+export function synthesizeDeterministicPatch(originalCode, defect) {
+  if (!originalCode) return { code: '', changeSummary: '' };
   let patched = originalCode;
+  const changes = [];
+  const isCjs = /\brequire\s*\(/.test(originalCode) && !/^\s*import\s+/m.test(originalCode);
 
-  // Guard 1: ObjectId cast protection before findById / findByIdAndUpdate / findByIdAndDelete
-  if (/CastError|Cast to ObjectId|ObjectId/i.test(defect?.description || '') || /findById/.test(originalCode)) {
-    if (!/isValidObjectId|Types\.ObjectId\.isValid/.test(patched)) {
-      const hasMongooseImport = /import\s+mongoose\s+from\s+['"]mongoose['"]/.test(patched);
-      if (!hasMongooseImport && /^\s*import\s+/m.test(patched)) {
-        patched = `import mongoose from 'mongoose';\n` + patched;
-      }
+  const ensureMongooseImport = () => {
+    if (/mongoose/.test(patched)) return;
+    if (isCjs) {
+      patched = `const mongoose = require('mongoose');\n` + patched;
+    } else if (/^\s*import\s+/m.test(patched)) {
+      patched = `import mongoose from 'mongoose';\n` + patched;
+    }
+  };
+
+  // Guard 1: ObjectId cast protection before findById / findByIdAndUpdate / findByIdAndDelete / find({ *Id: req.params.* })
+  const hasCastIssue =
+    /CastError|Cast to ObjectId|ObjectId/i.test(`${defect?.description || ''} ${defect?.stderrSnippet || ''}`) ||
+    /findById/.test(originalCode);
+  if (hasCastIssue && !/isValidObjectId|Types\.ObjectId\.isValid/.test(patched)) {
+    if (/findById(?:AndUpdate|AndDelete)?\(\s*req\.params\.(\w+)/.test(patched)) {
+      ensureMongooseImport();
       patched = patched.replace(
-        /(const\s+\w+\s*=\s*await\s+\w+\.findById(?:AndUpdate|AndDelete)?\(\s*req\.params\.id)/g,
-        `if (!mongoose.Types.ObjectId.isValid(req.params.id)) {\n    return res.status(400).json({ error: 'Invalid resource ID format' });\n  }\n  $1`
+        /(const\s+\w+\s*=\s*await\s+\w+\.findById(?:AndUpdate|AndDelete)?\(\s*req\.params\.(\w+))/g,
+        `if (!mongoose.Types.ObjectId.isValid(req.params.$2)) {\n    return res.status(400).json({ error: 'Invalid $2 format' });\n  }\n  $1`
       );
+      changes.push('Added ObjectId format validation (returns HTTP 400 instead of crashing with CastError)');
+    } else if (/\.find(?:One)?\(\s*\{\s*\w+:\s*req\.params\.(\w+)/.test(patched)) {
+      ensureMongooseImport();
+      patched = patched.replace(
+        /(const\s+\w+\s*=\s*await\s+\w+\.find(?:One)?\(\s*\{\s*\w+:\s*req\.params\.(\w+))/g,
+        `if (!mongoose.Types.ObjectId.isValid(req.params.$2)) {\n    return res.status(400).json({ error: 'Invalid $2 format' });\n  }\n  $1`
+      );
+      changes.push('Added ObjectId format check on route parameter before querying MongoDB (prevents CastError crash)');
     }
   }
 
@@ -107,42 +126,51 @@ function synthesizeDeterministicPatch(originalCode, defect) {
         /(for\s*\(\s*const\s+item\s+of\s+items\s*\)\s*\{)/,
         `$1\n    if (!item || typeof item.quantity !== 'number' || item.quantity <= 0) {\n      const err = new Error('Invalid item quantity: must be greater than zero');\n      err.status = 400;\n      throw err;\n    }`
       );
+      changes.push('Added positive quantity check (item.quantity > 0) before deducting stock');
     }
     if (/await\s+reserveInventory\(items\);/.test(patched) && !/try\s*\{[\s\S]*reserveInventory/.test(patched)) {
       patched = patched.replace(
         /await\s+reserveInventory\(items\);\s*\n\s*const\s+newOrder\s*=\s*await\s+Order\.create\(\{ items, discountCode \}\);\s*\n\s*res\.status\(201\)\.json\(newOrder\);/,
         `try {\n    await reserveInventory(items);\n    const newOrder = await Order.create({ items, discountCode });\n    return res.status(201).json(newOrder);\n  } catch (err) {\n    return res.status(err.status || 400).json({ error: err.message || 'Order validation failed' });\n  }`
       );
+      changes.push('Wrapped inventory reservation in try/catch to return clean HTTP 400 instead of 500');
     }
   }
 
   // Guard 3: Negative/boundary numeric validation guard (e.g. score < 0 or boundary_min_minus_one)
-  if (
-    patched === originalCode &&
-    /boundary_min|negative|returned HTTP 200 instead of expected 400/i.test(defect?.description || '')
-  ) {
+  if (/boundary_min|negative|returned HTTP 200 instead of expected 400/i.test(defect?.description || '')) {
     const destructMatch = patched.match(/const\s*\{([^}]+)\}\s*=\s*req\.body\s*;/);
     if (destructMatch) {
       const fields = destructMatch[1].split(',').map((s) => s.trim().split(/[:=]/)[0].trim());
       const numField = fields.find((f) => /score|qty|quantity|amount|price|fee|count|total|limit|age|marks/i.test(f));
-      if (numField) {
+      if (numField && !new RegExp(`${numField}\\s*<\\s*0`).test(patched)) {
         patched = patched.replace(
           destructMatch[0],
           `${destructMatch[0]}\n  if (typeof ${numField} !== 'number' || Number.isNaN(${numField}) || ${numField} < 0) {\n    return res.status(400).json({ error: 'Invalid ${numField}: must be a non-negative number' });\n  }`
         );
+        changes.push(`Added check rejecting negative or non-numeric '${numField}' values with HTTP 400`);
       }
     }
   }
 
-  // Guard 4: Generic safety fallback if file wasn't transformed yet
+  // Guard 4: Generic validation guard if no pattern matched
   if (patched === originalCode) {
-    patched =
-      `// Test360 AI Suggested Repair Patch for: ${defect?.errorType || 'Runtime Defect'}\n` +
-      `// Root cause: ${defect?.description || 'Unhandled input validation error'}\n` +
-      originalCode;
+    patched = originalCode.replace(
+      /(router\.(?:post|put|patch)\([^,]+,\s*(?:async\s*)?\(req,\s*res\)\s*=>\s*\{)/,
+      `$1\n  if (!req.body || Object.keys(req.body).length === 0) {\n    return res.status(400).json({ error: 'Request body cannot be empty' });\n  }`
+    );
+    if (patched !== originalCode) {
+      changes.push('Added non-empty request body check returning HTTP 400');
+    }
   }
 
-  return patched;
+  return {
+    code: patched,
+    changeSummary:
+      changes.length > 0
+        ? changes.join(' · ')
+        : 'Review and edit the suggested fix on the right before saving.',
+  };
 }
 
 /**
@@ -1083,7 +1111,8 @@ process.exit(0);
         if (fs.existsSync(absFile)) {
           isolatedDefect.file = relPath;
           isolatedDefect.originalCode = fs.readFileSync(absFile, 'utf8');
-          isolatedDefect.repairedCode = synthesizeDeterministicPatch(isolatedDefect.originalCode, isolatedDefect);
+          const synth = synthesizeDeterministicPatch(isolatedDefect.originalCode, isolatedDefect);
+          isolatedDefect.repairedCode = synth.code;
         }
         // Attach isolatedDefect to final self-healing step for UI link
         if (selfHealingSteps.length > 0) {

@@ -34,6 +34,12 @@ export const FailureDiagnosticCard = ({ defect }) => {
           <p className="text-xs text-zinc-300 leading-relaxed max-w-4xl">
             {friendlyExplanation(defect)}
           </p>
+          {defect.changeSummary && (
+            <div className="mt-2 inline-flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300">
+              <span className="font-semibold">What this fix changes:</span>
+              <span>{defect.changeSummary}</span>
+            </div>
+          )}
         </div>
       </div>
     </div>
