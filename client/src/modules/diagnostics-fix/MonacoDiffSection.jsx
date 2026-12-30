@@ -39,6 +39,7 @@ export const MonacoDiffSection = ({
       const res = await apiClient.applyOneClickRepair({
         repository,
         prNumber,
+        filePath: defectFile,
         commitMessage: `fix(${defectFile ? defectFile.split('/').pop() : 'api'}): apply local test fix`,
         repairedCodePatch: latestPatch,
       });

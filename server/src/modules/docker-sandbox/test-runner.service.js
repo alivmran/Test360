@@ -1087,34 +1087,63 @@ process.exit(0);
         autocannonMetrics = loadOutcome.autocannonMetrics;
       }
 
-      // If no API defect but Unit failed, surface real unit defect
-      if (!isolatedDefect && unitTier.status === 'failed') {
-        const failedUnit = unitTier.cases.find((c) => c.status === 'failed');
-        if (failedUnit) {
-          isolatedDefect = {
-            file: failedUnit.file || 'unit-test',
+      // Collect ALL unique failing files across API + Unit tiers so Fix Issues lists every file needing attention
+      const collectedDefects = [];
+      const seenFiles = new Set();
+
+      const addDefectCandidate = (candidate) => {
+        if (!candidate?.file) return;
+        const matchedNode = (astGraph?.nodes || []).find(
+          (n) => n.filePath === candidate.file || n.filePath?.endsWith(candidate.file)
+        );
+        const relPath = matchedNode?.filePath || candidate.file;
+        if (seenFiles.has(relPath)) return;
+        const absFile = path.join(workspaceDir, relPath);
+        if (!fs.existsSync(absFile)) return;
+
+        seenFiles.add(relPath);
+        const originalCode = fs.readFileSync(absFile, 'utf8');
+        const synth = synthesizeDeterministicPatch(originalCode, candidate);
+        collectedDefects.push({
+          file: relPath,
+          line: candidate.line || 1,
+          errorType: candidate.errorType || 'Application Runtime Defect',
+          description: candidate.description || '',
+          stderrSnippet: candidate.stderrSnippet || candidate.description || '',
+          originalCode,
+          repairedCode: synth.code,
+          changeSummary: synth.changeSummary,
+        });
+      };
+
+      if (isolatedDefect) addDefectCandidate(isolatedDefect);
+
+      for (const apiFail of (apiTier?.cases || []).filter((c) => c.status === 'failed')) {
+        if (apiFail.sourceFile) {
+          addDefectCandidate({
+            file: apiFail.sourceFile,
             line: 1,
-            errorType: 'Unit Test Exception',
-            description: failedUnit.error || failedUnit.name,
-            stderrSnippet: failedUnit.error || failedUnit.name,
-          };
+            errorType: apiFail.actualHttp >= 500 || apiFail.actualHttp === 0 ? 'Server Error / Crash' : `HTTP Status Mismatch (${apiFail.actualHttp} vs ${apiFail.expectedHttp})`,
+            description: apiFail.error || apiFail.name,
+            stderrSnippet: apiFail.error || apiFail.name,
+          });
         }
       }
 
-      // Load real original source code & synthesize real repair patch for Monaco Diff Editor
-      if (isolatedDefect?.file) {
-        const matchedNode = (astGraph?.nodes || []).find(
-          (n) => n.filePath === isolatedDefect.file || n.filePath?.endsWith(isolatedDefect.file)
-        );
-        const relPath = matchedNode?.filePath || isolatedDefect.file;
-        const absFile = path.join(workspaceDir, relPath);
-        if (fs.existsSync(absFile)) {
-          isolatedDefect.file = relPath;
-          isolatedDefect.originalCode = fs.readFileSync(absFile, 'utf8');
-          const synth = synthesizeDeterministicPatch(isolatedDefect.originalCode, isolatedDefect);
-          isolatedDefect.repairedCode = synth.code;
+      for (const unitFail of (unitTier?.cases || []).filter((c) => c.status === 'failed')) {
+        if (unitFail.file) {
+          addDefectCandidate({
+            file: unitFail.file,
+            line: 1,
+            errorType: 'Unit Handler Failure',
+            description: unitFail.error || unitFail.name,
+            stderrSnippet: unitFail.error || unitFail.name,
+          });
         }
-        // Attach isolatedDefect to final self-healing step for UI link
+      }
+
+      if (collectedDefects.length > 0) {
+        isolatedDefect = collectedDefects[0];
         if (selfHealingSteps.length > 0) {
           selfHealingSteps[selfHealingSteps.length - 1].isolatedDefect = {
             file: isolatedDefect.file,
@@ -1192,6 +1221,7 @@ process.exit(0);
             },
             latency,
             isolatedDefect: isolatedDefect || null,
+            isolatedDefects: collectedDefects,
           },
         },
         { upsert: true, new: true }

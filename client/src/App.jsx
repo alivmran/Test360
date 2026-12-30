@@ -14,6 +14,7 @@ import { AuthPage } from './modules/auth/AuthPage';
 import { apiClient } from './shared/api/apiClient';
 
 const AUTH_TOKEN_KEY = 'test360_auth_token';
+const AUTH_USER_KEY = 'test360_auth_user';
 const LAST_REPO_KEY = 'test360_last_repo';
 
 const resolveInitialPublicView = () => {
@@ -30,9 +31,19 @@ export const App = () => {
   const [isRerunning, setIsRerunning] = useState(false);
   const [openAddRepoNonce, setOpenAddRepoNonce] = useState(0);
 
-  // Authenticated session state
-  const [currentUser, setCurrentUser] = useState(null);
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  // Authenticated session state (optimistically restored from localStorage so reloads never flash login)
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const token = localStorage.getItem(AUTH_TOKEN_KEY);
+      const raw = localStorage.getItem(AUTH_USER_KEY);
+      return token && raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isCheckingAuth, setIsCheckingAuth] = useState(() => {
+    return Boolean(localStorage.getItem(AUTH_TOKEN_KEY)) && !localStorage.getItem(AUTH_USER_KEY);
+  });
   const [publicView, setPublicView] = useState(resolveInitialPublicView);
 
   // Dynamic MongoDB state (Zero hardcoded mock fallbacks)
@@ -43,6 +54,7 @@ export const App = () => {
   const [sandboxTelemetry, setSandboxTelemetry] = useState(null);
   const [mutationReport, setMutationReport] = useState({ summary: {}, mutants: [], autocannonMetrics: [] });
   const [defectTriage, setDefectTriage] = useState(null);
+  const [defectList, setDefectList] = useState([]);
   const [astNodes, setAstNodes] = useState([]);
   const [astEdges, setAstEdges] = useState([]);
   const [testCases, setTestCases] = useState([]);
@@ -67,26 +79,46 @@ export const App = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // 1. Restore authenticated session from stored token if present
+  // 1. Restore & verify session safely (only clear token on explicit 401, NOT on transient restart/network errors)
   const restoreSession = useCallback(async () => {
     const token = localStorage.getItem(AUTH_TOKEN_KEY);
     if (!token) {
+      localStorage.removeItem(AUTH_USER_KEY);
       setCurrentUser(null);
       setIsCheckingAuth(false);
       return;
     }
 
-    try {
+    const tryVerify = async () => {
       const res = await apiClient.getMe(token);
       if (res?.user) {
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(res.user));
         setCurrentUser(res.user);
-      } else {
-        localStorage.removeItem(AUTH_TOKEN_KEY);
-        setCurrentUser(null);
+        return true;
       }
-    } catch {
-      localStorage.removeItem(AUTH_TOKEN_KEY);
-      setCurrentUser(null);
+      return false;
+    };
+
+    try {
+      await tryVerify();
+    } catch (err) {
+      if (err?.status === 401) {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        localStorage.removeItem(AUTH_USER_KEY);
+        setCurrentUser(null);
+      } else {
+        // Backend may be mid-restart: retry once after 900ms without wiping valid token
+        await new Promise((r) => setTimeout(r, 900));
+        try {
+          await tryVerify();
+        } catch (retryErr) {
+          if (retryErr?.status === 401) {
+            localStorage.removeItem(AUTH_TOKEN_KEY);
+            localStorage.removeItem(AUTH_USER_KEY);
+            setCurrentUser(null);
+          }
+        }
+      }
     } finally {
       setIsCheckingAuth(false);
     }
@@ -134,6 +166,7 @@ export const App = () => {
       setExecutionLogs(sandboxRes?.logs || []);
       setMutationReport(mutRes || { summary: {}, mutants: [], autocannonMetrics: [] });
       setDefectTriage(diagRes?.defect || null);
+      setDefectList(diagRes?.defects || (diagRes?.defect ? [diagRes.defect] : []));
       setAstNodes(astRes?.nodes || []);
       setAstEdges(astRes?.edges || []);
       setTestCases(specRes?.testCases || []);
@@ -156,6 +189,9 @@ export const App = () => {
     if (token) {
       localStorage.setItem(AUTH_TOKEN_KEY, token);
     }
+    if (user) {
+      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+    }
     setCurrentUser(user);
     setCurrentTab('overview');
     if (window.location.pathname !== '/') {
@@ -165,6 +201,7 @@ export const App = () => {
 
   const handleSignOut = () => {
     localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
     setCurrentUser(null);
     setCurrentTab('overview');
     navigatePublicView('landing');
@@ -358,6 +395,7 @@ export const App = () => {
             originalCode={defectTriage?.originalCode || ''}
             repairedCode={defectTriage?.repairedCode || ''}
             defect={defectTriage}
+            defects={defectList}
             actorRole={currentUser?.role || 'developer'}
             repository={selectedRepo}
             prNumber={prScorecard?.prNumber || 1}

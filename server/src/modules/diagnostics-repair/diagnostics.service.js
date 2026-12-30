@@ -11,83 +11,134 @@ const __dirname = path.dirname(__filename);
 const SERVER_ROOT = path.resolve(__dirname, '../../..');
 const WORKSPACES_ROOT = path.join(SERVER_ROOT, '.test360-workspaces');
 
+function resolveWorkspaceRoot(repository, repoDoc) {
+  if (repoDoc?.localPath && fs.existsSync(repoDoc.localPath)) return repoDoc.localPath;
+  const safeSlug = String(repository || '').replace(/[^a-zA-Z0-9._-]/g, '__');
+  const cloned = path.join(WORKSPACES_ROOT, safeSlug);
+  return fs.existsSync(cloned) ? cloned : '';
+}
+
+function hydrateDefect(d, run) {
+  const originalCode = d.originalCode || '';
+  let repairedCode = d.repairedCode || '';
+  let changeSummary = d.changeSummary || '';
+
+  const needsFreshPatch =
+    originalCode &&
+    (!repairedCode ||
+      repairedCode === originalCode ||
+      repairedCode.startsWith('// Test360 AI Suggested Repair Patch'));
+
+  if (needsFreshPatch) {
+    const synth = synthesizeDeterministicPatch(originalCode, d);
+    repairedCode = synth.code;
+    changeSummary = synth.changeSummary;
+  } else if (originalCode && !changeSummary) {
+    changeSummary = synthesizeDeterministicPatch(originalCode, d).changeSummary;
+  }
+
+  return {
+    repository: run.repository,
+    prNumber: run.prNumber,
+    filePath: d.file,
+    file: d.file,
+    lineNumber: d.line || 1,
+    line: d.line || 1,
+    errorType: d.errorType || 'Application Runtime Defect',
+    plainEnglishExplanation: d.description || '',
+    description: d.description || '',
+    stderrSnippet: d.stderrSnippet || d.description || '',
+    originalCode,
+    repairedCode,
+    changeSummary,
+    status: run.status,
+  };
+}
+
 export class DiagnosticsService {
-  static async getDefectDetails(repository = '', prNumber = null) {
+  static async getDefectsList(repository = '', prNumber = null) {
     const query = repository ? { repository } : {};
     if (prNumber) query.prNumber = Number(prNumber);
 
     const run = await PullRequestRun.findOne(query).sort({ prNumber: -1, updatedAt: -1 });
-    if (!run || !run.isolatedDefect || !run.isolatedDefect.file) {
-      return null;
+    if (!run) return [];
+
+    const result = [];
+    const seen = new Set();
+
+    // 1. Primary saved isolatedDefects array
+    for (const d of run.isolatedDefects || []) {
+      if (d?.file && !seen.has(d.file)) {
+        seen.add(d.file);
+        result.push(hydrateDefect(d, run));
+      }
     }
 
-    const d = run.isolatedDefect;
-    let originalCode = d.originalCode || '';
-    let repairedCode = d.repairedCode || '';
-    let changeSummary = '';
-
-    // Upgrade legacy comment-only or identical patches automatically on read
-    const needsFreshPatch =
-      originalCode &&
-      (!repairedCode ||
-        repairedCode === originalCode ||
-        repairedCode.startsWith('// Test360 AI Suggested Repair Patch'));
-
-    if (needsFreshPatch) {
-      const synth = synthesizeDeterministicPatch(originalCode, d);
-      repairedCode = synth.code;
-      changeSummary = synth.changeSummary;
-    } else if (originalCode) {
-      const synth = synthesizeDeterministicPatch(originalCode, d);
-      changeSummary = synth.changeSummary;
+    // 2. Fallback to single isolatedDefect
+    if (run.isolatedDefect?.file && !seen.has(run.isolatedDefect.file)) {
+      seen.add(run.isolatedDefect.file);
+      result.push(hydrateDefect(run.isolatedDefect, run));
     }
 
-    return {
-      repository: run.repository,
-      prNumber: run.prNumber,
-      filePath: d.file,
-      file: d.file,
-      lineNumber: d.line || 1,
-      line: d.line || 1,
-      errorType: d.errorType || 'Application Runtime Defect',
-      plainEnglishExplanation: d.description || '',
-      description: d.description || '',
-      stderrSnippet: d.stderrSnippet || d.description || '',
-      originalCode,
-      repairedCode,
-      changeSummary,
-      status: run.status,
-    };
+    // 3. Also surface any other failing files from Unit / API test cases on cached workspace
+    const repoDoc = await Repository.findOne({ fullName: run.repository });
+    const wsRoot = resolveWorkspaceRoot(run.repository, repoDoc);
+    if (wsRoot) {
+      const extraCandidates = [
+        ...(run.tiers?.api?.cases || [])
+          .filter((c) => c.status === 'failed' && c.sourceFile)
+          .map((c) => ({
+            file: c.sourceFile,
+            line: 1,
+            errorType: c.actualHttp >= 500 || c.actualHttp === 0 ? 'Server Error / Crash' : `HTTP Status Mismatch (${c.actualHttp} vs ${c.expectedHttp})`,
+            description: c.error || c.name,
+          })),
+        ...(run.tiers?.unit?.cases || [])
+          .filter((c) => c.status === 'failed' && c.file)
+          .map((c) => ({
+            file: c.file,
+            line: 1,
+            errorType: 'Unit Handler Failure',
+            description: c.error || c.name,
+          })),
+      ];
+
+      for (const cand of extraCandidates) {
+        if (seen.has(cand.file)) continue;
+        const abs = path.resolve(wsRoot, cand.file);
+        if (!abs.startsWith(path.resolve(wsRoot)) || !fs.existsSync(abs)) continue;
+        seen.add(cand.file);
+        const originalCode = fs.readFileSync(abs, 'utf8');
+        result.push(hydrateDefect({ ...cand, originalCode }, run));
+      }
+    }
+
+    return result;
   }
 
-  static async applyOneClickRepair({ repository, prNumber, commitSha, commitMessage, repairedCodePatch }) {
-    logger.info(`[Diagnostics] Applying developer-approved repair patch for ${repository} PR #${prNumber}`);
+  static async getDefectDetails(repository = '', prNumber = null) {
+    const list = await this.getDefectsList(repository, prNumber);
+    return list[0] || null;
+  }
+
+  static async applyOneClickRepair({ repository, prNumber, filePath, commitMessage, repairedCodePatch }) {
+    logger.info(`[Diagnostics] Applying developer-approved repair patch for ${repository} PR #${prNumber} (${filePath || 'primary'})`);
 
     const run = await PullRequestRun.findOne({ repository, prNumber: Number(prNumber) }).sort({ updatedAt: -1 });
     const repoDoc = await Repository.findOne({ fullName: repository });
+    const targetRelFile = filePath || run?.isolatedDefect?.file || '';
     let appliedToDisk = false;
-    let patchedFilePath = '';
+    let patchedFilePath = targetRelFile;
 
-    // Apply patch to the real workspace file if available (safe path containment check)
-    if (run?.isolatedDefect?.file && repairedCodePatch) {
-      let workspaceRoot = '';
-      if (repoDoc?.localPath && fs.existsSync(repoDoc.localPath)) {
-        workspaceRoot = repoDoc.localPath;
-      } else if (repository === 'szabist-se/ecommerce-express-api') {
-        workspaceRoot = path.join(SERVER_ROOT, 'test-fixtures', 'sample-express-api');
-      } else {
-        const safeSlug = String(repository).replace(/[^a-zA-Z0-9._-]/g, '__');
-        const cloned = path.join(WORKSPACES_ROOT, safeSlug);
-        if (fs.existsSync(cloned)) workspaceRoot = cloned;
-      }
-
+    if (targetRelFile && repairedCodePatch) {
+      const workspaceRoot = resolveWorkspaceRoot(repository, repoDoc);
       if (workspaceRoot) {
         const resolvedRoot = path.resolve(workspaceRoot);
-        const targetAbs = path.resolve(workspaceRoot, run.isolatedDefect.file);
+        const targetAbs = path.resolve(workspaceRoot, targetRelFile);
         if (targetAbs.startsWith(resolvedRoot) && fs.existsSync(targetAbs)) {
           fs.writeFileSync(targetAbs, repairedCodePatch, 'utf8');
           appliedToDisk = true;
-          patchedFilePath = run.isolatedDefect.file;
+          patchedFilePath = targetRelFile;
           logger.info(`[Diagnostics] Wrote approved repair patch to ${targetAbs}`);
         }
       }
@@ -95,13 +146,12 @@ export class DiagnosticsService {
 
     const newCommitSha = `fix_${Date.now().toString(16)}`;
     if (run) {
-      await PullRequestRun.findByIdAndUpdate(run._id, {
-        $set: {
-          'isolatedDefect.repairPatch': repairedCodePatch,
-          'isolatedDefect.repairedCode': repairedCodePatch,
-          commitSha: newCommitSha,
-        },
-      });
+      const updates = { commitSha: newCommitSha };
+      if (!filePath || filePath === run.isolatedDefect?.file) {
+        updates['isolatedDefect.repairPatch'] = repairedCodePatch;
+        updates['isolatedDefect.repairedCode'] = repairedCodePatch;
+      }
+      await PullRequestRun.findByIdAndUpdate(run._id, { $set: updates });
     }
 
     return {

@@ -88,8 +88,10 @@ const PullRequestRunSchema = new Schema(
       stderrSnippet: String,
       originalCode: String,
       repairedCode: String,
+      changeSummary: String,
       repairPatch: String,
     },
+    isolatedDefects: [Schema.Types.Mixed],
   },
   { timestamps: true }
 );

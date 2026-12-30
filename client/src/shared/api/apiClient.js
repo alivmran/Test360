@@ -65,8 +65,15 @@ export const apiClient = {
     const res = await fetch(`${BASE_URL}/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Session invalid');
+    let data = {};
+    try {
+      data = await res.json();
+    } catch {}
+    if (!res.ok) {
+      const err = new Error(data.error || 'Session invalid');
+      err.status = res.status;
+      throw err;
+    }
     return data;
   },
 
