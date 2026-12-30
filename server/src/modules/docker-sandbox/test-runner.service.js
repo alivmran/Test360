@@ -1116,6 +1116,7 @@ process.exit(0);
 
       const addDefectCandidate = (candidate) => {
         if (!candidate?.file) return;
+        if (/Cannot find package|Cannot find module/i.test(candidate.description || '')) return;
         const matchedNode = (astGraph?.nodes || []).find(
           (n) => n.filePath === candidate.file || n.filePath?.endsWith(candidate.file)
         );
@@ -1124,12 +1125,15 @@ process.exit(0);
         const absFile = path.join(workspaceDir, relPath);
         if (!fs.existsSync(absFile)) return;
 
-        seenFiles.add(relPath);
         const originalCode = fs.readFileSync(absFile, 'utf8');
         const synth = synthesizeDeterministicPatch(originalCode, candidate);
+        if (!synth.code || synth.code.trim() === originalCode.trim()) return;
+
+        seenFiles.add(relPath);
         collectedDefects.push({
           file: relPath,
-          line: candidate.line || 1,
+          line: synth.firstProblemLine || candidate.line || 1,
+          problemLines: synth.problemLines || [],
           errorType: candidate.errorType || 'Application Runtime Defect',
           description: candidate.description || '',
           stderrSnippet: candidate.stderrSnippet || candidate.description || '',

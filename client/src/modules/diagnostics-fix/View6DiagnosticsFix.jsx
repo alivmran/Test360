@@ -14,12 +14,22 @@ export const View6DiagnosticsFix = ({
   onRerunPipeline,
   isRerunning,
 }) => {
-  const allDefects =
+  const rawDefects =
     Array.isArray(defects) && defects.length > 0
       ? defects
       : defect
       ? [defect]
       : [];
+
+  // Never show a file if there is no actual code difference between Current Code and Suggested Fix
+  const allDefects = rawDefects.filter(
+    (d) =>
+      d &&
+      typeof d.originalCode === 'string' &&
+      typeof d.repairedCode === 'string' &&
+      d.originalCode.trim().length > 0 &&
+      d.originalCode.trim() !== d.repairedCode.trim()
+  );
 
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [savedFiles, setSavedFiles] = useState({});
