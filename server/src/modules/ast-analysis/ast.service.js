@@ -564,8 +564,14 @@ export class AstService {
             recordFunction(astPath.get('init'), id.name);
           }
 
-          // const app = express()
-          if (t.isCallExpression(init) && t.isIdentifier(init.callee, { name: 'express' })) {
+          // const app = express() or const app = require('express')()
+          if (
+            t.isCallExpression(init) &&
+            (t.isIdentifier(init.callee, { name: 'express' }) ||
+              (t.isCallExpression(init.callee) &&
+                t.isIdentifier(init.callee.callee, { name: 'require' }) &&
+                t.isStringLiteral(init.callee.arguments[0], { value: 'express' })))
+          ) {
             appInfo.createsApp = true;
             appInfo.appVar = id.name;
           }
@@ -658,14 +664,24 @@ export class AstService {
           // app.use('/prefix', router) | router.use(protect)
           if (method === 'use' && objectName && ROUTER_OBJECT_PATTERN.test(objectName)) {
             const [first, ...rest] = node.arguments;
-            if (t.isStringLiteral(first) && first.value.startsWith('/')) {
+            const prefixVal = first && (t.isStringLiteral(first) || t.isTemplateLiteral(first)) ? literalValue(first) : null;
+            if (typeof prefixVal === 'string' && prefixVal.startsWith('/')) {
               rest.forEach((arg) => {
                 let source = null;
-                if (t.isIdentifier(arg) && localBindings[arg.name]) source = localBindings[arg.name];
-                else if (t.isCallExpression(arg) && t.isIdentifier(arg.callee, { name: 'require' }) && t.isStringLiteral(arg.arguments[0])) {
+                if (t.isIdentifier(arg) && localBindings[arg.name]) {
+                  source = localBindings[arg.name];
+                } else if (
+                  t.isCallExpression(arg) &&
+                  t.isIdentifier(arg.callee, { name: 'require' }) &&
+                  t.isStringLiteral(arg.arguments[0])
+                ) {
                   source = arg.arguments[0].value;
+                } else if (t.isMemberExpression(arg) && t.isIdentifier(arg.object) && localBindings[arg.object.name]) {
+                  source = localBindings[arg.object.name];
+                } else if (t.isCallExpression(arg) && t.isIdentifier(arg.callee) && localBindings[arg.callee.name]) {
+                  source = localBindings[arg.callee.name];
                 }
-                if (source) mounts.push({ prefix: first.value, source });
+                if (source) mounts.push({ prefix: prefixVal, source });
               });
             } else {
               node.arguments.forEach((arg) => {
@@ -924,11 +940,18 @@ export class AstService {
       }
     }
 
-    // 2. Router mount prefixes (app.use('/api/orders', orderRoutes))
-    for (const node of rawNodes) {
-      for (const mount of node.mounts || []) {
-        const target = this.resolveImportTarget(node.filePath, mount.source, nodesByStrippedPath);
-        if (target && !target.mountPrefix) target.mountPrefix = mount.prefix;
+    // 2. Router mount prefixes (app.use('/api/orders', orderRoutes) + nested router.use('/sub', subRouter))
+    for (let pass = 0; pass < 3; pass += 1) {
+      for (const node of rawNodes) {
+        const parentPrefix = node.mountPrefix || '';
+        for (const mount of node.mounts || []) {
+          const target = this.resolveImportTarget(node.filePath, mount.source, nodesByStrippedPath);
+          if (!target) continue;
+          const combined = joinUrl(parentPrefix, mount.prefix);
+          if (!target.mountPrefix || (parentPrefix && !target.mountPrefix.startsWith(parentPrefix))) {
+            target.mountPrefix = combined;
+          }
+        }
       }
     }
 

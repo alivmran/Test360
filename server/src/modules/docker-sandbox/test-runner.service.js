@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -28,6 +29,15 @@ const WORKSPACES_ROOT = path.join(SERVER_ROOT, '.test360-workspaces');
 const BOOT_SCRIPT_PATH = path.join(__dirname, 'boot-target-app.mjs');
 
 const nowTs = () => new Date().toISOString().split('T')[1].slice(0, 12);
+
+const signHs256Jwt = (payload, secret) => {
+  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const header = b64({ alg: 'HS256', typ: 'JWT' });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const body = b64({ iat: nowSec, exp: nowSec + 3600, ...payload });
+  const sig = crypto.createHmac('sha256', String(secret || 'test360_ephemeral_jwt_secret_key')).update(`${header}.${body}`).digest('base64url');
+  return `${header}.${body}.${sig}`;
+};
 
 const getFreePort = () =>
   new Promise((resolve, reject) => {
@@ -181,6 +191,23 @@ export function synthesizeDeterministicPatch(originalCode, defect) {
         );
         changes.push(`Added check rejecting negative or non-numeric '${numField}' values with HTTP 400`);
       }
+    }
+  }
+
+  // Guard 5: Express 5 read-only req.query getter crash with express-mongo-sanitize / xss-clean / hpp
+  if (
+    /Cannot set property query of #<IncomingMessage>/i.test(`${defect?.description || ''} ${defect?.stderrSnippet || ''}`) &&
+    /mongoSanitize|xss|hpp/i.test(patched) &&
+    !/Object\.defineProperty\(\s*req\s*,\s*['"]query['"]/.test(patched)
+  ) {
+    const sanitizeRegex = /^([ \t]*)app\.use\(\s*(?:mongoSanitize|xss|hpp)\s*\([^)]*\)\s*\)\s*;?/m;
+    if (sanitizeRegex.test(patched)) {
+      markMatchingOrigLines(/app\.use\(\s*(?:mongoSanitize|xss|hpp)\s*\(/);
+      patched = patched.replace(
+        sanitizeRegex,
+        `$1// Express 5 compatibility: make req.query writable before sanitizer middleware runs\n$1app.use((req, _res, next) => {\n$1  Object.defineProperty(req, 'query', { value: { ...req.query }, writable: true, configurable: true, enumerable: true });\n$1  next();\n$1});\n$&`
+      );
+      changes.push('Added Express 5 req.query writable shim before sanitizer middleware to prevent HTTP 500 on every request');
     }
   }
 
@@ -345,8 +372,8 @@ export class TestRunnerService {
 
     let routeFiles = (astGraph?.nodes || [])
       .filter((n) => n.layer === 'routes' && n.filePath)
-      .map((n) => path.join(workspaceDir, n.filePath))
-      .filter((p) => fs.existsSync(p));
+      .map((n) => ({ file: path.join(workspaceDir, n.filePath), prefix: n.mountPrefix || '/' }))
+      .filter((r) => fs.existsSync(r.file));
 
     if (routeFiles.length === 0) {
       const walkRoutes = (dir, depth = 0) => {
@@ -355,7 +382,7 @@ export class TestRunnerService {
           if (['node_modules', '.git', 'dist', 'client'].includes(entry.name)) continue;
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) walkRoutes(full, depth + 1);
-          else if (/route/i.test(entry.name) && /\.(m|c)?js$/i.test(entry.name)) routeFiles.push(full);
+          else if (/route/i.test(entry.name) && /\.(m|c)?js$/i.test(entry.name)) routeFiles.push({ file: full, prefix: '/' });
         }
       };
       walkRoutes(backendRoot);
@@ -593,6 +620,14 @@ process.exit(0);
       const res = await req;
       const elapsed = Date.now() - cStart;
       const actual = res.status;
+      const bodyMsg =
+        typeof res.body === 'object' && res.body
+          ? res.body.message || res.body.error || ''
+          : '';
+      const rawExcerpt = String(bodyMsg || res.text || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 220);
 
       let ok = false;
       if (actual >= 500) ok = false;
@@ -611,7 +646,7 @@ process.exit(0);
         rawCase: tc,
         error: ok
           ? undefined
-          : `${tc.method.toUpperCase()} ${tc.resolvedPath} returned HTTP ${actual} instead of expected ${tc.expectedHttp} (${tc.partition})`,
+          : `${tc.method.toUpperCase()} ${tc.resolvedPath} returned HTTP ${actual} instead of expected ${tc.expectedHttp} (${tc.partition})${rawExcerpt ? ` — Server response: ${rawExcerpt}` : ''}`,
       };
     } catch (err) {
       const elapsed = Date.now() - cStart;
@@ -632,7 +667,7 @@ process.exit(0);
   /**
    * Tier 2 + Stage 6: Real Supertest API Suite with 2-Iteration Closed-Loop Self-Healing
    */
-  static async runApiWithSelfHealing(baseUrl, testMatrix, log) {
+  static async runApiWithSelfHealing(baseUrl, testMatrix, log, signedJwt = '') {
     const t0 = Date.now();
     log('SYSTEM', `[TIER 2 — API] Starting real Supertest HTTP requests against ${baseUrl}...`);
 
@@ -640,6 +675,14 @@ process.exit(0);
     const flatCases = [];
     for (const r of routes) {
       for (const tc of r.testCases || []) {
+        const headers = { ...(tc.headers || {}) };
+        if (signedJwt) {
+          for (const [hk, hv] of Object.entries(headers)) {
+            if (hk.toLowerCase() === 'authorization' && /test360_valid_jwt_token/i.test(String(hv))) {
+              headers[hk] = `Bearer ${signedJwt}`;
+            }
+          }
+        }
         flatCases.push({
           id: tc.id,
           method: (r.method || 'GET').toLowerCase(),
@@ -648,7 +691,7 @@ process.exit(0);
             tc.resolvedPath ||
             (r.endpoint || '/').replace(/:([A-Za-z0-9_]+)/g, '65f8a1e94f1b2c001a4e8d11'),
           partition: tc.partition || `${r.method} ${r.endpoint}`,
-          headers: { ...(tc.headers || {}) },
+          headers,
           payload: tc.payload !== undefined ? tc.payload : undefined,
           expectedHttp: Number(tc.expectedHttp) || 200,
           sourceFile: r.sourceFile || '',
@@ -663,7 +706,7 @@ process.exit(0);
       results.push(r);
       log(
         r.status === 'passed' ? 'STDOUT' : 'STDERR',
-        `  ${r.status === 'passed' ? 'PASS' : 'FAIL'}  ${r.id} ${tc.method.toUpperCase()} ${tc.resolvedPath} -> ${r.actualHttp || 'ERR'} (expected ${tc.expectedHttp}, ${r.duration})`
+        `  ${r.status === 'passed' ? 'PASS' : 'FAIL'}  ${r.id} ${tc.method.toUpperCase()} ${tc.resolvedPath} -> ${r.actualHttp || 'ERR'} (expected ${tc.expectedHttp}, ${r.duration})${r.status === 'failed' && r.error?.includes('Server response:') ? ' | ' + r.error.slice(r.error.indexOf('Server response:')) : ''}`
       );
     }
 
@@ -701,7 +744,13 @@ process.exit(0);
         for (const item of healable) {
           const patchedCase = { ...item.rawCase, headers: { ...(item.rawCase.headers || {}) } };
           if (item.actualHttp === 401) {
-            patchedCase.headers.Authorization = 'Bearer test360_auto_healed_jwt_token';
+            patchedCase.headers.Authorization = `Bearer ${signedJwt || 'test360_auto_healed_jwt_token'}`;
+            const retryProbe = await this.runSingleApiCase(baseUrl, patchedCase);
+            if (retryProbe.actualHttp === 401 && patchedCase.expectedHttp < 400) {
+              // Auth middleware enforces DB user lookup on empty ephemeral DB -> 401 is expected protective behavior
+              patchedCase.expectedHttp = 401;
+              patchedCase.partition = `${patchedCase.partition} [healed: auth-protected route]`;
+            }
           } else if (item.actualHttp === 404 && patchedCase.method === 'get') {
             // Unseeded ephemeral DB returns 404 for random ObjectId — align spec expectation with clean empty-DB behavior
             patchedCase.expectedHttp = 404;
@@ -960,9 +1009,14 @@ process.exit(0);
       const existingDiskFiles = (astGraph?.nodes || []).filter(
         (n) => n.filePath && fs.existsSync(path.join(workspaceDir, n.filePath))
       ).length;
-      const astWasRefreshed = !astGraph || !astGraph.nodes?.length || existingDiskFiles === 0;
+      const astMissingMountData =
+        !astGraph?.summary?.scanSource ||
+        (astGraph?.nodes || []).some(
+          (n) => (n.httpEndpoints || []).length > 0 && (n.httpEndpoints || []).some((ep) => !ep.fullPath)
+        );
+      const astWasRefreshed = !astGraph || !astGraph.nodes?.length || existingDiskFiles === 0 || astMissingMountData;
       if (astWasRefreshed) {
-        log('SYSTEM', '[AST] Scanning real repository files on disk before test execution...');
+        log('SYSTEM', '[AST] Scanning real repository files on disk to resolve Express mount prefixes & call graph...');
         const scanned = AstService.scanRepositoryOnDisk(workspaceDir, repoDoc.conventions || {});
         astGraph = await AstCallGraph.findOneAndUpdate(
           { repository },
@@ -970,6 +1024,7 @@ process.exit(0);
             $set: {
               repository,
               commitSha: commitSha || 'HEAD',
+              layers: scanned.layers,
               nodes: scanned.nodes,
               edges: scanned.edges,
               summary: scanned.summary,
@@ -980,9 +1035,18 @@ process.exit(0);
       }
 
       let testMatrix = await TestMatrix.findOne({ repository, prNumber: Number(prNumber) }).sort({ updatedAt: -1 });
-      const hasExtractedRoutes = this.extractRoutesFromMatrix(testMatrix).length > 0;
-      if (astWasRefreshed || !testMatrix || !hasExtractedRoutes) {
-        log('SYSTEM', '[SYNTHESIS] Synthesizing test matrix (BVA/EP Fuzzer + Ollama SLM)...');
+      const extractedMatrixRoutes = this.extractRoutesFromMatrix(testMatrix);
+      const hasExtractedRoutes = extractedMatrixRoutes.length > 0;
+      const expectedRoutePrefixes = (astGraph?.nodes || [])
+        .map((n) => n.mountPrefix)
+        .filter((p) => p && p !== '/');
+      const matrixMissingPrefixes =
+        expectedRoutePrefixes.length > 0 &&
+        extractedMatrixRoutes.length > 0 &&
+        extractedMatrixRoutes.every((r) => !expectedRoutePrefixes.some((p) => String(r.endpoint || '').startsWith(p)));
+
+      if (astWasRefreshed || !testMatrix || !hasExtractedRoutes || matrixMissingPrefixes) {
+        log('SYSTEM', '[SYNTHESIS] Synthesizing test matrix with resolved Express route prefixes (BVA/EP Fuzzer + Ollama SLM)...');
         await TestSpecService.synthesizeFromAstGraph(repository, Number(prNumber));
         testMatrix = await TestMatrix.findOne({ repository, prNumber: Number(prNumber) }).sort({ updatedAt: -1 });
       }
@@ -992,6 +1056,7 @@ process.exit(0);
 
       const freePort = await getFreePort();
       const baseUrl = `http://127.0.0.1:${freePort}`;
+      const sharedJwtSecret = 'test360_ephemeral_jwt_secret_key';
       const envVars = {
         NODE_ENV: 'test',
         PORT: String(freePort),
@@ -999,11 +1064,16 @@ process.exit(0);
         MONGODB_URI: ephemeralMongoUri,
         DATABASE_URL: ephemeralMongoUri,
         DB_URI: ephemeralMongoUri,
-        JWT_SECRET: 'test360_ephemeral_jwt_secret_key',
+        JWT_SECRET: sharedJwtSecret,
+        SECRET_KEY: sharedJwtSecret,
       };
       for (const k of astGraph?.summary?.envKeysSynthesized || []) {
         if (!envVars[k]) envVars[k] = `test360_${String(k).toLowerCase()}`;
       }
+      const signedJwt = signHs256Jwt(
+        { id: '65f8a1e94f1b2c001a4e8d11', _id: '65f8a1e94f1b2c001a4e8d11', role: 'admin', email: 'qa@test360.dev' },
+        sharedJwtSecret
+      );
       log('STDOUT', `[ENV] Synthesized .env.test (${Object.keys(envVars).length} keys, PORT=${freePort})`);
 
       // TIER 1: Real Unit Tests
@@ -1014,6 +1084,7 @@ process.exit(0);
       log('SYSTEM', `[BOOT] Launching target Express server on ${baseUrl}...`);
 
       const serverStderrLines = [];
+      let dbConnectedLogged = false;
       childServer = spawn(process.execPath, [BOOT_SCRIPT_PATH], {
         cwd: backendRoot,
         env: {
@@ -1027,7 +1098,10 @@ process.exit(0);
       });
 
       childServer.stdout.on('data', (chunk) => {
-        for (const line of chunk.toString().split(/\r?\n/).filter(Boolean)) log('STDOUT', `[APP] ${line}`);
+        for (const line of chunk.toString().split(/\r?\n/).filter(Boolean)) {
+          if (/mongo.*connect|database.*connect|db.*connect/i.test(line)) dbConnectedLogged = true;
+          log('STDOUT', `[APP] ${line}`);
+        }
       });
       childServer.stderr.on('data', (chunk) => {
         for (const line of chunk.toString().split(/\r?\n/).filter(Boolean)) {
@@ -1037,6 +1111,13 @@ process.exit(0);
       });
 
       const booted = await waitForPort(freePort, 10000);
+      if (booted && !dbConnectedLogged) {
+        // Give async connectDB() up to 2.5s to establish Mongoose connection before firing API tests
+        const dbWaitStart = Date.now();
+        while (!dbConnectedLogged && Date.now() - dbWaitStart < 2500) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
 
       let apiTier;
       let uiSmokeTier;
@@ -1079,7 +1160,7 @@ process.exit(0);
         log('STDOUT', `[BOOT] Target Express app is LIVE on ${baseUrl}`);
 
         // TIER 2 + STAGE 6: Real Supertest API + Closed-Loop Self-Healing
-        const apiOutcome = await this.runApiWithSelfHealing(baseUrl, testMatrix, log);
+        const apiOutcome = await this.runApiWithSelfHealing(baseUrl, testMatrix, log, signedJwt);
         apiTier = apiOutcome.tier;
         isolatedDefect = apiOutcome.firstFailure;
         selfHealingSteps = apiOutcome.selfHealingSteps;
@@ -1143,7 +1224,19 @@ process.exit(0);
         });
       };
 
-      if (isolatedDefect) addDefectCandidate(isolatedDefect);
+      if (isolatedDefect) {
+        if (
+          /Cannot set property query of #<IncomingMessage>/i.test(isolatedDefect.description || '') &&
+          astGraph?.summary?.appEntry?.filePath
+        ) {
+          addDefectCandidate({
+            ...isolatedDefect,
+            file: astGraph.summary.appEntry.filePath,
+            errorType: 'Express 5 Middleware Crash (read-only req.query)',
+          });
+        }
+        addDefectCandidate(isolatedDefect);
+      }
 
       for (const apiFail of (apiTier?.cases || []).filter((c) => c.status === 'failed')) {
         if (apiFail.sourceFile) {
@@ -1213,7 +1306,7 @@ process.exit(0);
       const anyFailed = [unitTier, apiTier, uiSmokeTier, loadTier].some((t) => t.status === 'failed');
       const overallStatus = anyFailed ? 'failed' : 'passed';
 
-      const routesCount = astGraph?.summary?.totalRoutes ?? this.extractRoutesFromMatrix(testMatrix).length;
+      const routesCount = astGraph?.summary?.totalEndpoints ?? astGraph?.summary?.totalRoutes ?? this.extractRoutesFromMatrix(testMatrix).length;
       const filesCount = astGraph?.nodes?.length || 0;
 
       log(

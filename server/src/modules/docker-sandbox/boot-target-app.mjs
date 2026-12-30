@@ -72,16 +72,19 @@ async function mountDiscoveredRoutesFallback(routeFiles) {
 
   let mounted = 0;
   for (const rf of routeFiles) {
+    const filePath = typeof rf === 'string' ? rf : rf?.file;
+    const prefix = typeof rf === 'object' && rf?.prefix ? rf.prefix : '/';
+    if (!filePath) continue;
     try {
-      const mod = await loadModule(rf);
+      const mod = await loadModule(filePath);
       const router = mod?.default || mod?.router || mod;
       if (typeof router === 'function') {
-        app.use('/', router);
+        app.use(prefix, router);
         mounted += 1;
-        console.log(`[BOOT] Mounted router: ${path.basename(rf)}`);
+        console.log(`[BOOT] Mounted router: ${path.basename(filePath)} at ${prefix}`);
       }
     } catch (err) {
-      console.warn(`[BOOT] Could not mount ${path.basename(rf)}: ${err.message}`);
+      console.warn(`[BOOT] Could not mount ${path.basename(filePath)}: ${err.message}`);
     }
   }
 

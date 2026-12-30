@@ -83,11 +83,21 @@ export class AstMutatorService {
         continue;
       }
 
+      const isInsideConsoleCall = (p) =>
+        Boolean(
+          p.findParent(
+            (parent) =>
+              parent.isCallExpression() &&
+              parent.node.callee?.type === 'MemberExpression' &&
+              parent.node.callee.object?.name === 'console'
+          )
+        );
+
       const sites = [];
       traverse(ast, {
         BinaryExpression(p) {
           const rule = BINARY_MUTATIONS[p.node.operator];
-          if (!rule || !p.node.loc) return;
+          if (!rule || !p.node.loc || isInsideConsoleCall(p)) return;
           sites.push({
             kind: 'binary',
             start: p.node.start,
@@ -101,7 +111,7 @@ export class AstMutatorService {
         },
         LogicalExpression(p) {
           const rule = LOGICAL_MUTATIONS[p.node.operator];
-          if (!rule || !p.node.loc) return;
+          if (!rule || !p.node.loc || isInsideConsoleCall(p)) return;
           sites.push({
             kind: 'logical',
             start: p.node.start,
@@ -115,7 +125,7 @@ export class AstMutatorService {
         },
         AssignmentExpression(p) {
           const rule = ASSIGN_MUTATIONS[p.node.operator];
-          if (!rule || !p.node.loc) return;
+          if (!rule || !p.node.loc || isInsideConsoleCall(p)) return;
           sites.push({
             kind: 'assign',
             start: p.node.start,
@@ -128,7 +138,7 @@ export class AstMutatorService {
           });
         },
         IfStatement(p) {
-          if (!p.node.test || !p.node.loc) return;
+          if (!p.node.test || !p.node.loc || isInsideConsoleCall(p)) return;
           const origTest = generate(p.node.test).code;
           if (origTest === 'false' || origTest === 'true') return;
           sites.push({
@@ -148,7 +158,8 @@ export class AstMutatorService {
             callee.property?.name === 'status' &&
             p.node.arguments?.length === 1 &&
             p.node.arguments[0]?.type === 'NumericLiteral' &&
-            p.node.loc
+            p.node.loc &&
+            !isInsideConsoleCall(p)
           ) {
             const origCode = p.node.arguments[0].value;
             const targetCode = origCode >= 400 ? 200 : 500;
@@ -269,6 +280,7 @@ export class AstMutatorService {
     const backup = fs.readFileSync(targetAbs, 'utf8');
 
     const probeScript = `
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -276,67 +288,389 @@ const file = process.env.MUT_TARGET_FILE;
 const layer = process.env.MUT_TARGET_LAYER;
 const out = { signatures: {}, error: null };
 
+// Real HS256 JWT signed with the workspace's ephemeral secret
+function makeJwt(payload) {
+  const secret = process.env.JWT_SECRET || process.env.SECRET_KEY || 'test360_ephemeral_jwt_secret_key';
+  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const h = b64({ alg: 'HS256', typ: 'JWT' });
+  const now = Math.floor(Date.now() / 1000);
+  const b = b64({ iat: now, exp: now + 3600, ...payload });
+  const s = crypto.createHmac('sha256', String(secret)).update(h + '.' + b).digest('base64url');
+  return h + '.' + b + '.' + s;
+}
+
+const VALID_JWT = makeJwt({ id: '65f8a1e94f1b2c001a4e8d11', _id: '65f8a1e94f1b2c001a4e8d11', role: 'admin', email: 'qa@test360.dev' });
+const USER_JWT = makeJwt({ id: '65f8a1e94f1b2c001a4e8d11', _id: '65f8a1e94f1b2c001a4e8d11', role: 'user', email: 'player@test360.dev' });
+
+// Fast in-memory Mongoose stub so async DB calls inside routes/controllers/middlewares resolve immediately
+let dbMode = 'populated';
+function makeMockDoc(overrides = {}) {
+  const docId = overrides._id || '65f8a1e94f1b2c001a4e8d11';
+  const ownerId = overrides.ownerId || '999999999999999999999999';
+  const idObj = (val) => ({
+    toString: () => String(val),
+    valueOf: () => String(val),
+    equals: (other) => String(other) === String(val),
+  });
+  const doc = {
+    _id: idObj(docId),
+    id: String(docId),
+    name: 'Test Court A',
+    title: 'Sample Match',
+    email: 'qa@test360.dev',
+    password: '$2b$10$abcdefghijklmnopqrstuv',
+    phone: '+923001234567',
+    role: 'admin',
+    isVerified: true,
+    status: 'confirmed',
+    paymentStatus: 'paid',
+    sport: 'Padel',
+    location: 'Karachi',
+    totalPrice: 5000,
+    price: 4000,
+    pricePerHour: 4000,
+    pricePeak: 6000,
+    priceOffPeak: 3000,
+    peakStart: '18:00',
+    peakEnd: '23:00',
+    peakStartHour: 18,
+    peakEndHour: 23,
+    openHour: 8,
+    closeHour: 23,
+    openingTime: '08:00',
+    closingTime: '23:00',
+    startTime: '18:00',
+    endTime: '19:00',
+    date: '2026-12-15',
+    slots: ['18:00', '19:00'],
+    bookedSlots: ['18:00'],
+    blockedSlots: [],
+    stockCount: 5,
+    quantity: 2,
+    score: 80,
+    noShows: 0,
+    playersNeeded: 4,
+    playersJoined: [],
+    discount: { percentage: 10, validUntil: '2099-01-01T00:00:00.000Z' },
+    reviews: [{ user: idObj(docId), rating: 5, comment: 'Great' }],
+    facilities: ['Padel', 'Cricket'],
+    facility: 'Padel',
+    user: { _id: idObj(ownerId), id: ownerId, name: 'Other User', email: 'other@test360.dev', role: 'user', noShows: 0 },
+    manager: idObj(ownerId),
+    creator: { _id: idObj(ownerId), name: 'Creator' },
+    court: {
+      _id: idObj(docId),
+      name: 'Test Court A',
+      openHour: 8,
+      closeHour: 23,
+      openingTime: '08:00',
+      closingTime: '23:00',
+      pricePerHour: 4000,
+      pricePeak: 6000,
+      priceOffPeak: 3000,
+      peakStart: '18:00',
+      peakEnd: '23:00',
+      discount: { percentage: 10, validUntil: '2099-01-01T00:00:00.000Z' },
+      manager: idObj(ownerId),
+    },
+    matchPassword: async () => true,
+    comparePassword: async () => true,
+    save: async function () { return this; },
+    deleteOne: async () => ({ deletedCount: 1 }),
+    remove: async () => ({ deletedCount: 1 }),
+    populate: async function () { return this; },
+    toObject: function () { return { ...this }; },
+    toJSON: function () { return { ...this }; },
+    ...overrides,
+  };
+  return doc;
+}
+
+function patchMongoose(mg) {
+  if (!mg || mg.__test360Patched) return;
+  mg.__test360Patched = true;
+  try {
+    if (mg.Query?.prototype) {
+      mg.Query.prototype.exec = async function () {
+        const op = this.op || '';
+        if (op === 'count' || op === 'countDocuments' || op === 'estimatedDocumentCount') {
+          return dbMode === 'empty' ? 0 : 2;
+        }
+        if (op === 'find' || op === 'distinct') {
+          if (dbMode === 'empty') return [];
+          return [makeMockDoc({ _id: '65f8a1e94f1b2c001a4e8d11', totalPrice: 5000 }), makeMockDoc({ _id: '65f8a1e94f1b2c001a4e8d22', totalPrice: 0 })];
+        }
+        if (op === 'deleteMany' || op === 'deleteOne') {
+          return { deletedCount: dbMode === 'empty' ? 0 : 1 };
+        }
+        if (op === 'updateMany' || op === 'updateOne') {
+          return { modifiedCount: dbMode === 'empty' ? 0 : 1, matchedCount: dbMode === 'empty' ? 0 : 1 };
+        }
+        return dbMode === 'empty' ? null : makeMockDoc();
+      };
+    }
+    if (mg.Model) {
+      mg.Model.create = async function (payload) {
+        if (Array.isArray(payload)) return payload.map((p) => makeMockDoc(p || {}));
+        return makeMockDoc(payload || {});
+      };
+      mg.Model.insertMany = async function (arr) {
+        return (arr || []).map((p) => makeMockDoc(p || {}));
+      };
+      mg.Model.aggregate = async function () {
+        return dbMode === 'empty' ? [] : [{ _id: 'summary', total: 5000, count: 2 }];
+      };
+      mg.Model.countDocuments = async function () {
+        return dbMode === 'empty' ? 0 : 2;
+      };
+      if (mg.Model.prototype) {
+        mg.Model.prototype.save = async function () { return this; };
+      }
+    }
+  } catch {}
+}
+
+try {
+  const reqFromTarget = createRequire(file);
+  patchMongoose(reqFromTarget('mongoose'));
+} catch {}
+try {
+  const mgEsm = await import('mongoose');
+  patchMongoose(mgEsm.default || mgEsm);
+} catch {}
+
 async function load(f) {
   try { return await import(pathToFileURL(f).href + '?m=' + Date.now()); }
   catch { return createRequire(import.meta.url)(f); }
 }
 
+function summarizeBody(val) {
+  if (val === undefined) return '';
+  try {
+    const raw = typeof val === 'string' ? val : JSON.stringify(val);
+    const normalized = String(raw).replace(/\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d+Z/g, 'TS');
+    return crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 14) + ':' + normalized.length;
+  } catch {
+    return String(val).slice(0, 60);
+  }
+}
+
+async function invokeHandler(fn, reqObj, timeoutMs = 200) {
+  let code = 200;
+  let body = '';
+  let calledNext = false;
+  let threw = null;
+  let settleEarly;
+  const earlyDone = new Promise((r) => { settleEarly = r; });
+  const res = {
+    statusCode: 200,
+    headersSent: false,
+    status(c) { code = c; this.statusCode = c; return this; },
+    sendStatus(c) { code = c; this.statusCode = c; this.headersSent = true; settleEarly(); return this; },
+    set() { return this; },
+    header() { return this; },
+    cookie() { return this; },
+    clearCookie() { return this; },
+    json(v) { body = summarizeBody(v); this.headersSent = true; settleEarly(); return this; },
+    send(v) { body = summarizeBody(v); this.headersSent = true; settleEarly(); return this; },
+    end(v) { if (v !== undefined) body = summarizeBody(v); this.headersSent = true; settleEarly(); return this; },
+  };
+  const next = (e) => {
+    calledNext = true;
+    if (e) threw = e?.message || String(e);
+    settleEarly();
+  };
+  try {
+    const ret = await Promise.race([
+      Promise.resolve(fn(reqObj, res, next)),
+      earlyDone,
+      new Promise((r) => setTimeout(r, timeoutMs)),
+    ]);
+    if (typeof ret === 'function' && !res.headersSent && !calledNext) {
+      const factoryMw = fn('admin');
+      if (typeof factoryMw === 'function') {
+        await Promise.race([
+          Promise.resolve(factoryMw({ ...reqObj, user: { role: 'guest' }, userRole: 'guest' }, res, next)),
+          earlyDone,
+          new Promise((r) => setTimeout(r, 150)),
+        ]);
+      }
+    }
+  } catch (err) {
+    threw = err?.message || 'throw';
+  }
+  return code + '|' + calledNext + '|' + Boolean(threw) + '|' + body;
+}
+
+const buildProbeInputs = () => [
+  {
+    label: 'empty_db_empty_body',
+    mode: 'empty',
+    req: {
+      method: 'POST',
+      path: '/',
+      body: {},
+      params: { id: '65f8a1e94f1b2c001a4e8d11', courtId: '65f8a1e94f1b2c001a4e8d11', bookingId: '65f8a1e94f1b2c001a4e8d11', postId: '65f8a1e94f1b2c001a4e8d11' },
+      query: {},
+      headers: {},
+      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'user', email: 'player@test360.dev' },
+    },
+  },
+  {
+    label: 'boundary_invalid',
+    mode: 'populated',
+    req: {
+      method: 'POST',
+      path: '/',
+      body: {
+        name: '',
+        email: 'not-an-email',
+        password: '123',
+        startTime: '08:00',
+        endTime: '08:00',
+        openHour: 8,
+        closeHour: 23,
+        date: '2026-12-15',
+        courtId: '65f8a1e94f1b2c001a4e8d11',
+        rating: 5,
+        comment: 'Nice',
+        status: 'ACCEPTED',
+        peakStartTime: '18:00',
+        peakEndTime: '23:00',
+        score: -1,
+        quantity: -1,
+        items: [{ sku: 'SKU-1', quantity: -1 }],
+      },
+      params: { id: 'invalid-id', courtId: '65f8a1e94f1b2c001a4e8d11', bookingId: '65f8a1e94f1b2c001a4e8d11', requestId: '65f8a1e94f1b2c001a4e8d11' },
+      query: { courtId: '65f8a1e94f1b2c001a4e8d11', date: '2026-12-15', startTime: '08:00', endTime: '08:00' },
+      headers: { authorization: 'Bearer malformed_token' },
+      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'manager', email: 'mgr@test360.dev' },
+    },
+  },
+  {
+    label: 'populated_edge_equal',
+    mode: 'populated',
+    req: {
+      method: 'POST',
+      path: '/',
+      body: {
+        name: 'Court Alpha',
+        title: 'Evening Match',
+        email: 'qa@test360.dev',
+        password: 'Password#2026',
+        sport: 'Padel',
+        facility: 'Padel',
+        location: 'DHA',
+        courtId: '65f8a1e94f1b2c001a4e8d11',
+        date: '2026-12-15',
+        startTime: '08:00',
+        endTime: '23:00',
+        openHour: 8,
+        closeHour: 23,
+        openingTime: '08:00',
+        closingTime: '23:00',
+        pricePerHour: 4000,
+        pricePeak: 6000,
+        peakStartTime: '18:00',
+        peakEndTime: '23:00',
+        totalPrice: 5000,
+        slots: ['18:00', '19:00'],
+        status: 'ACCEPTED',
+        rating: 4,
+        items: [{ sku: 'SKU-1', quantity: 2 }],
+      },
+      params: { id: '65f8a1e94f1b2c001a4e8d11', courtId: '65f8a1e94f1b2c001a4e8d11', bookingId: '65f8a1e94f1b2c001a4e8d11', postId: '65f8a1e94f1b2c001a4e8d11', quizId: '65f8a1e94f1b2c001a4e8d11' },
+      query: { courtId: '65f8a1e94f1b2c001a4e8d11', date: '2026-12-15', sport: 'Padel', startTime: '08:00', endTime: '23:00' },
+      headers: { authorization: 'Bearer ' + VALID_JWT },
+      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'admin', email: 'qa@test360.dev' },
+    },
+  },
+  {
+    label: 'valid_jwt_empty_db',
+    mode: 'empty',
+    req: {
+      method: 'GET',
+      path: '/',
+      body: { name: 'Court Alpha', courtId: '65f8a1e94f1b2c001a4e8d11', date: '2026-12-15', startTime: '18:00', endTime: '19:00' },
+      params: { id: '65f8a1e94f1b2c001a4e8d11', courtId: '65f8a1e94f1b2c001a4e8d11', bookingId: '65f8a1e94f1b2c001a4e8d11' },
+      query: { date: '2026-12-15' },
+      headers: { authorization: 'Bearer ' + USER_JWT },
+      user: { _id: '65f8a1e94f1b2c001a4e8d11', id: '65f8a1e94f1b2c001a4e8d11', role: 'user', email: 'player@test360.dev' },
+    },
+  },
+];
+
 try {
   const mod = await load(file);
-  for (const [name, fn] of Object.entries(mod || {})) {
-    if (typeof fn !== 'function') continue;
+  const routerObj = mod?.default || mod?.router || mod;
+  const isExpressRouter = typeof routerObj === 'function' && Array.isArray(routerObj.stack);
 
-    // 1. Controller / Middleware behavioral probe across empty & boundary inputs
-    if (layer === 'controllers' || layer === 'middlewares') {
-      const inputs = [
-        { label: 'empty_body', req: { body: {}, params: { id: '65f8a1e94f1b2c001a4e8d11' }, query: {}, headers: {} } },
-        { label: 'missing_auth', req: { body: { items: [] }, params: { id: 'invalid-id' }, query: {}, headers: {} } },
-        { label: 'with_auth', req: { body: { items: [{ sku: 'SKU-1', quantity: -1 }] }, params: { id: '65f8a1e94f1b2c001a4e8d11' }, query: {}, headers: { authorization: 'Bearer test360_valid_jwt_token' } } },
-      ];
+  if (layer === 'routes' && isExpressRouter) {
+    const routeLayers = routerObj.stack.filter((l) => l && l.route && Array.isArray(l.route.stack));
+    const inputs = buildProbeInputs();
+    for (let rIdx = 0; rIdx < routeLayers.length; rIdx += 1) {
+      const rl = routeLayers[rIdx];
+      const routePath = rl.route.path || '/';
+      const methodKey = Object.keys(rl.route.methods || {})[0] || 'get';
+      const handlerLayer = rl.route.stack[rl.route.stack.length - 1];
+      const handlerFn = handlerLayer?.handle;
+      if (typeof handlerFn !== 'function') continue;
+
       for (const inp of inputs) {
-        let code = 200;
-        let calledNext = false;
-        let threw = null;
-        const res = { status(c) { code = c; return this; }, json() { return this; }, send() { return this; } };
-        const next = (e) => { calledNext = true; if (e) threw = e.message || 'nextErr'; };
-        try {
-          const ret = await Promise.race([
-            Promise.resolve(fn(inp.req, res, next)),
-            new Promise((r) => setTimeout(r, 400)),
-          ]);
-          // Support middleware factories like requireRole('admin') -> (req, res, next)
-          if (typeof ret === 'function') {
-            const factoryMiddleware = fn('admin');
-            if (typeof factoryMiddleware === 'function') {
-              await Promise.race([
-                Promise.resolve(factoryMiddleware({ ...inp.req, userRole: 'guest' }, res, next)),
-                new Promise((r) => setTimeout(r, 300)),
-              ]);
-            }
-          }
-        } catch (err) {
-          threw = err?.message || 'throw';
-        }
-        out.signatures[name + ':' + inp.label] = code + '|' + calledNext + '|' + Boolean(threw);
+        dbMode = inp.mode;
+        const reqClone = {
+          ...inp.req,
+          method: methodKey.toUpperCase(),
+          path: routePath,
+          body: { ...(inp.req.body || {}) },
+          params: { ...(inp.req.params || {}) },
+          query: { ...(inp.req.query || {}) },
+          headers: { ...(inp.req.headers || {}) },
+          user: inp.req.user ? { ...inp.req.user } : undefined,
+        };
+        const sigKey = 'R' + rIdx + ':' + methodKey + ':' + routePath + ':' + inp.label;
+        out.signatures[sigKey] = await invokeHandler(handlerFn, reqClone, 200);
       }
-    } else if (layer === 'services') {
-      // Service boundary probes (zero / negative / empty)
-      const probes = [
-        { label: 'empty_arr', arg: [] },
-        { label: 'neg_qty', arg: [{ sku: 'SKU-1', quantity: -1 }] },
-      ];
-      for (const pr of probes) {
-        let resTag = 'ok';
-        try {
-          const val = await Promise.race([
-            Promise.resolve(fn(pr.arg)),
-            new Promise((r) => setTimeout(() => r('timeout'), 350)),
-          ]);
-          resTag = typeof val + ':' + String(val);
-        } catch (err) {
-          resTag = 'err:' + (err?.name || 'Error');
+    }
+  } else {
+    const entries = typeof mod === 'function' ? [['default', mod]] : Object.entries(mod || {});
+    for (const [name, fn] of entries) {
+      if (typeof fn !== 'function') continue;
+
+      if (layer === 'controllers' || layer === 'middlewares') {
+        const inputs = buildProbeInputs();
+        for (const inp of inputs) {
+          dbMode = inp.mode;
+          const reqClone = {
+            ...inp.req,
+            body: { ...(inp.req.body || {}) },
+            params: { ...(inp.req.params || {}) },
+            query: { ...(inp.req.query || {}) },
+            headers: { ...(inp.req.headers || {}) },
+            user: inp.req.user ? { ...inp.req.user } : undefined,
+          };
+          out.signatures[name + ':' + inp.label] = await invokeHandler(fn, reqClone, 250);
         }
-        out.signatures[name + ':' + pr.label] = resTag;
+      } else if (layer === 'services') {
+        const probes = [
+          { label: 'empty_arr', arg: [] },
+          { label: 'neg_qty', arg: [{ sku: 'SKU-1', quantity: -1 }] },
+          { label: 'empty_str', arg: '' },
+          { label: 'phone_sample', arg: '03001234567' },
+        ];
+        for (const pr of probes) {
+          let resTag = 'ok';
+          try {
+            const val = await Promise.race([
+              Promise.resolve(fn(pr.arg)),
+              new Promise((r) => setTimeout(() => r('timeout'), 250)),
+            ]);
+            resTag = typeof val + ':' + summarizeBody(val);
+          } catch (err) {
+            resTag = 'err:' + (err?.name || 'Error') + ':' + String(err?.message || '').slice(0, 40);
+          }
+          out.signatures[name + ':' + pr.label] = resTag;
+        }
       }
     }
   }
@@ -371,7 +705,7 @@ process.exit(0);
           timedOut = true;
           child.kill('SIGKILL');
           resolve({ timedOut: true, signatures: {}, error: 'Mutant infinite loop / timeout' });
-        }, 2500);
+        }, 4500);
         child.on('close', () => {
           clearTimeout(timer);
           if (timedOut) return;
@@ -404,7 +738,7 @@ process.exit(0);
 
       // Compare real behavioral outcome: crash, timeout, or changed status/return signature => KILLED
       let killedBy = null;
-      if (mutated.timedOut) {
+      if (mutated.timedOut && !baseline.timedOut) {
         killedBy = 'Watchdog Timeout (Infinite Loop Killed)';
       } else if (mutated.error && !baseline.error) {
         killedBy = `Runtime Exception (${mutated.error.slice(0, 48)})`;
