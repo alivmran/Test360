@@ -17,6 +17,7 @@ export const MonacoDiffSection = ({
   const [appliedInfo, setAppliedInfo] = useState(null);
   const [applyError, setApplyError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [sideBySide, setSideBySide] = useState(true);
   const modifiedEditorRef = useRef(null);
 
   useEffect(() => {
@@ -58,11 +59,26 @@ export const MonacoDiffSection = ({
       <div className="grid grid-cols-2 bg-zinc-900/90 border-b border-zinc-800 shrink-0 select-none">
         <div className="px-4 py-2 border-r border-zinc-800 text-xs text-zinc-300 font-medium flex items-center justify-between">
           <span>Current Code ({defectFile || `PR #${prNumber}`})</span>
-          <span className="text-[11px] text-zinc-500">Read-only</span>
+          <span className="text-[11px] text-zinc-500">Unchanged original</span>
         </div>
-        <div className="px-4 py-2 text-xs text-emerald-300 font-medium flex items-center justify-between">
-          <span>Suggested Fix (Editable)</span>
-          <span className="text-[11px] text-emerald-400/80">Green lines = added</span>
+        <div className="px-4 py-2 text-xs text-emerald-300 font-medium flex items-center justify-between gap-2">
+          <span>Suggested Fix (Editable) · Green = added lines</span>
+          <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setSideBySide(true)}
+              className={`px-2 py-0.5 rounded transition-colors ${sideBySide ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+            >
+              Side-by-Side
+            </button>
+            <button
+              type="button"
+              onClick={() => setSideBySide(false)}
+              className={`px-2 py-0.5 rounded transition-colors ${!sideBySide ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+            >
+              Inline
+            </button>
+          </div>
         </div>
       </div>
 
@@ -76,6 +92,8 @@ export const MonacoDiffSection = ({
           theme="vs-dark"
           onMount={(editor) => {
             modifiedEditorRef.current = editor.getModifiedEditor();
+            editor.getOriginalEditor()?.updateOptions({ wordWrap: 'on', wrappingStrategy: 'advanced' });
+            editor.getModifiedEditor()?.updateOptions({ wordWrap: 'on', wrappingStrategy: 'advanced' });
           }}
           options={{
             readOnly: false,
@@ -85,7 +103,12 @@ export const MonacoDiffSection = ({
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             lineNumbers: 'on',
-            renderSideBySide: true,
+            renderSideBySide: sideBySide,
+            wordWrap: 'on',
+            diffWordWrap: 'on',
+            wordWrapOverride1: 'on',
+            wordWrapOverride2: 'on',
+            renderOverviewRuler: false,
             padding: { top: 12 },
           }}
         />
