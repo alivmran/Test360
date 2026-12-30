@@ -53,7 +53,7 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
             {isPendingRun
               ? 'Click Run Checks to execute'
               : failedTiers > 0
-              ? `${failedTiers} tier failed · ${durationLabel}`
+              ? `${failedTiers} ${failedTiers === 1 ? 'category' : 'categories'} failed · ${durationLabel}`
               : `Ran in ${durationLabel}`}
           </p>
         </div>
@@ -86,7 +86,7 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
         className="text-left bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 rounded-xl p-4 transition-all flex flex-col justify-between"
       >
         <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
-          <span>{(scorecard.mutationScore?.sampled || 0) > 0 ? 'Mutation Kill Score' : 'Unit & API Pass Rate'}</span>
+          <span>{(scorecard.mutationScore?.sampled || 0) > 0 ? 'Bug Catch Rate' : 'Unit & API Pass Rate'}</span>
           <ShieldCheck
             size={15}
             className={
@@ -103,7 +103,7 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
             {isPendingRun
               ? 'Not run yet'
               : (scorecard.mutationScore?.sampled || 0) > 0
-              ? `${Number(scorecard.mutationScore.score).toFixed(1)}% killed`
+              ? `${Number(scorecard.mutationScore.score).toFixed(0)}% caught`
               : totalCases > 0
               ? `${passRate}% passed`
               : 'Not run yet'}
@@ -112,7 +112,7 @@ export const KpiCards = ({ scorecard, onNavigateToStage, onCardAction }) => {
             {isPendingRun
               ? 'View synthesized tests →'
               : (scorecard.mutationScore?.sampled || 0) > 0
-              ? `Killed ${scorecard.mutationScore.killed} of ${scorecard.mutationScore.sampled} AST mutants →`
+              ? `Caught ${scorecard.mutationScore.killed} of ${scorecard.mutationScore.sampled} simulated bugs →`
               : `${passedCases} of ${totalCases} real checks passed →`}
           </p>
         </div>

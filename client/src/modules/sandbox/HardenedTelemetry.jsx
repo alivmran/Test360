@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, Server } from 'lucide-react';
+import { ShieldCheck, Server } from 'lucide-react';
 
 export const HardenedTelemetry = ({ telemetry }) => {
   const profile = telemetry?.securityProfile || {};
@@ -7,79 +7,68 @@ export const HardenedTelemetry = ({ telemetry }) => {
   const hasRun = Boolean(telemetry?.containerId);
 
   return (
-    <div className="p-4 border-b border-zinc-800">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-xs font-mono font-bold text-zinc-100 uppercase tracking-wide flex items-center space-x-1.5">
+    <div className="p-5 border-b border-zinc-800 space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xs font-semibold text-zinc-200 flex items-center space-x-1.5">
           {isDocker ? (
-            <Lock size={13} strokeWidth={1.5} className="text-semantic-emerald" />
+            <ShieldCheck size={14} className="text-emerald-400" />
           ) : (
-            <Server size={13} strokeWidth={1.5} className="text-indigo-400" />
+            <Server size={14} className="text-indigo-400" />
           )}
-          <span>Sandbox Execution Telemetry</span>
+          <span>Run Environment</span>
         </h2>
         <span
-          className={`text-[10px] font-mono px-2 py-0.5 rounded font-semibold border ${
+          className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
             !hasRun
               ? 'text-zinc-400 bg-zinc-900 border-zinc-700'
               : isDocker
-              ? 'text-semantic-emerald bg-semantic-emerald/10 border-semantic-emerald/20'
+              ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
               : 'text-indigo-300 bg-indigo-500/10 border-indigo-500/30'
           }`}
         >
-          {!hasRun ? 'NOT RUN YET' : isDocker ? `DOCKER v${profile.dockerVersion || ''}` : 'LOCAL RUNNER FALLBACK'}
+          {!hasRun ? 'Not run yet' : isDocker ? 'Docker Sandbox' : 'Local Runner'}
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
-        <div className="p-2 bg-zinc-950 border border-zinc-800 rounded">
-          <span className="text-zinc-500 block text-[10px] uppercase">Execution Mode</span>
-          <span className="text-zinc-200 font-bold">
-            {isDocker ? 'Docker Container' : 'Isolated Child Process'}
-          </span>
-          <span className="text-[10px] text-zinc-500 block">
-            {profile.user || 'USER node (1000:1000)'}
+      <div className="grid grid-cols-2 gap-2.5 text-xs">
+        <div className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-lg">
+          <span className="text-zinc-500 block text-[11px]">How it ran</span>
+          <span className="text-zinc-100 font-medium mt-0.5 block">
+            {isDocker ? 'Docker Container' : 'Isolated Process'}
           </span>
         </div>
 
-        <div className="p-2 bg-zinc-950 border border-zinc-800 rounded">
-          <span className="text-zinc-500 block text-[10px] uppercase">Security Policy</span>
-          <span className="text-semantic-emerald font-bold">--cap-drop=ALL</span>
-          <span className="text-[10px] text-zinc-500 block">
-            {isDocker ? 'Enforced by Docker' : 'Active when Docker runs'}
+        <div className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-lg">
+          <span className="text-zinc-500 block text-[11px]">Outcome</span>
+          <span
+            className={`font-medium mt-0.5 block ${
+              telemetry?.exitCode === 0
+                ? 'text-emerald-400'
+                : telemetry?.exitCode === 1
+                ? 'text-rose-400'
+                : 'text-zinc-400'
+            }`}
+          >
+            {telemetry?.exitCode === 0
+              ? 'All checks passed'
+              : telemetry?.exitCode === 1
+              ? 'Issues found'
+              : 'Waiting to run'}
           </span>
         </div>
 
-        <div className="p-2 bg-zinc-950 border border-zinc-800 rounded">
-          <span className="text-zinc-500 block text-[10px] uppercase">Resource Limits</span>
-          <span className="text-zinc-200 font-bold">
-            {profile.memoryLimit || '1.5g'} RAM / {profile.cpuLimit || '1.0'} CPU
+        <div className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-lg">
+          <span className="text-zinc-500 block text-[11px]">Resource Cap</span>
+          <span className="text-zinc-200 font-medium mt-0.5 block">
+            {profile.memoryLimit || '1.5 GB'} RAM · {profile.cpuLimit || '1'} CPU
           </span>
-          <span className="text-[10px] text-zinc-500 block">--disable-dev-shm-usage</span>
         </div>
 
-        <div className="p-2 bg-zinc-950 border border-zinc-800 rounded">
-          <span className="text-zinc-500 block text-[10px] uppercase">Exit Status</span>
-          <span className={`font-bold ${telemetry?.exitCode === 0 ? 'text-semantic-emerald' : telemetry?.exitCode === 1 ? 'text-semantic-rose' : 'text-zinc-400'}`}>
-            {telemetry?.exitCode === 0 ? 'Exit 0 (Passed)' : telemetry?.exitCode === 1 ? 'Exit 1 (Issues Found)' : 'Pending'}
+        <div className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-lg">
+          <span className="text-zinc-500 block text-[11px]">Test Database</span>
+          <span className="text-emerald-400 font-medium mt-0.5 block">
+            {profile.ephemeralDb ? 'Temporary (auto-cleaned)' : 'Ready'}
           </span>
-          <span className="text-[10px] text-zinc-500 block truncate">
-            {telemetry?.containerId || 'No run executed yet'}
-          </span>
-        </div>
-      </div>
-
-      {/* Live Ephemeral State */}
-      <div className="mt-2.5 p-2 bg-zinc-950 border border-zinc-800 rounded text-[10px] font-mono space-y-1 text-zinc-400">
-        <div className="flex items-center justify-between text-zinc-300 font-semibold">
-          <span>Ephemeral Test Database</span>
-          <span className="text-semantic-emerald">
-            {profile.port ? `127.0.0.1:${profile.port}` : 'Standby'}
-          </span>
-        </div>
-        <div className="text-zinc-500 truncate">
-          {profile.ephemeralDb
-            ? `Isolated DB: ${profile.ephemeralDb} (dropped automatically after run)`
-            : 'Click Run Checks to provision isolated .env.test and ephemeral database'}
         </div>
       </div>
     </div>

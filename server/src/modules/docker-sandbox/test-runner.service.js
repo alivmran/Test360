@@ -116,7 +116,25 @@ function synthesizeDeterministicPatch(originalCode, defect) {
     }
   }
 
-  // Guard 3: Generic safety fallback if file wasn't transformed yet
+  // Guard 3: Negative/boundary numeric validation guard (e.g. score < 0 or boundary_min_minus_one)
+  if (
+    patched === originalCode &&
+    /boundary_min|negative|returned HTTP 200 instead of expected 400/i.test(defect?.description || '')
+  ) {
+    const destructMatch = patched.match(/const\s*\{([^}]+)\}\s*=\s*req\.body\s*;/);
+    if (destructMatch) {
+      const fields = destructMatch[1].split(',').map((s) => s.trim().split(/[:=]/)[0].trim());
+      const numField = fields.find((f) => /score|qty|quantity|amount|price|fee|count|total|limit|age|marks/i.test(f));
+      if (numField) {
+        patched = patched.replace(
+          destructMatch[0],
+          `${destructMatch[0]}\n  if (typeof ${numField} !== 'number' || Number.isNaN(${numField}) || ${numField} < 0) {\n    return res.status(400).json({ error: 'Invalid ${numField}: must be a non-negative number' });\n  }`
+        );
+      }
+    }
+  }
+
+  // Guard 4: Generic safety fallback if file wasn't transformed yet
   if (patched === originalCode) {
     patched =
       `// Test360 AI Suggested Repair Patch for: ${defect?.errorType || 'Runtime Defect'}\n` +
@@ -231,9 +249,25 @@ export class TestRunnerService {
     log('SYSTEM', `[DEPS] Installing dependencies in ${path.basename(backendRoot)}...`);
     try {
       await runCommand('npm', ['install', '--no-audit', '--no-fund', '--legacy-peer-deps'], backendRoot, 90000);
-      log('STDOUT', '[DEPS] Dependencies installed cleanly.');
+      log('STDOUT', `[DEPS] Dependencies installed cleanly in ${path.basename(backendRoot)}.`);
     } catch (err) {
       log('STDERR', `[DEPS] npm install warning: ${err.message.split('\n')[0]}`);
+    }
+  }
+
+  static async ensureAllSubprojectDependencies(workspaceDir, backendRoot, astGraph, log) {
+    const dirsToCheck = new Set([backendRoot]);
+    for (const node of astGraph?.nodes || []) {
+      const firstSeg = String(node.filePath || '').replace(/\\/g, '/').split('/')[0];
+      if (firstSeg && !['src', 'node_modules'].includes(firstSeg)) {
+        const subDir = path.join(workspaceDir, firstSeg);
+        if (fs.existsSync(path.join(subDir, 'package.json'))) {
+          dirsToCheck.add(subDir);
+        }
+      }
+    }
+    for (const dir of dirsToCheck) {
+      await this.ensureDependencies(dir, log);
     }
   }
 
@@ -903,7 +937,7 @@ process.exit(0);
       }
 
       const backendRoot = this.findBackendRoot(workspaceDir, astGraph);
-      await this.ensureDependencies(backendRoot, log);
+      await this.ensureAllSubprojectDependencies(workspaceDir, backendRoot, astGraph, log);
 
       const freePort = await getFreePort();
       const baseUrl = `http://127.0.0.1:${freePort}`;

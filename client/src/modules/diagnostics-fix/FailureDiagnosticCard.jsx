@@ -1,41 +1,39 @@
 import React from 'react';
+import { AlertCircle } from 'lucide-react';
+
+const friendlyExplanation = (defect) => {
+  const desc = defect.description || defect.plainEnglishExplanation || '';
+  if (/returned HTTP 200 instead of expected 400/i.test(desc)) {
+    return `${desc}. Your API accepted invalid or negative input instead of rejecting it with a 400 Bad Request error. Adding an input check prevents bad data from being saved.`;
+  }
+  if (/Cast to ObjectId failed/i.test(desc)) {
+    return `Passing an invalid ID caused Mongoose to crash instead of returning a clean 400 error. Validate the ID format before querying the database.`;
+  }
+  return desc;
+};
 
 export const FailureDiagnosticCard = ({ defect }) => {
   if (!defect) return null;
 
-  const traceLines = String(defect.stderrSnippet || defect.description || '')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .slice(0, 3);
-
   return (
-    <div className="p-4 bg-zinc-925 border-b border-zinc-800 shrink-0">
+    <div className="p-5 bg-zinc-900/50 border-b border-zinc-800 shrink-0">
       <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center space-x-2">
-            <span className="font-mono text-[10px] uppercase px-2 py-0.5 bg-semantic-rose/15 text-semantic-rose border border-semantic-rose/30 rounded font-semibold">
-              Defect Confirmed
+            <span className="inline-flex items-center space-x-1 text-[11px] px-2.5 py-0.5 bg-rose-500/15 text-rose-300 border border-rose-500/30 rounded-full font-medium">
+              <AlertCircle size={12} />
+              <span>Issue Found</span>
             </span>
-            <span className="font-mono text-xs font-bold text-zinc-200">
-              {defect.file || defect.filePath}:{defect.line || defect.lineNumber || 1}
+            <span className="font-mono text-xs text-zinc-300">
+              {defect.file || defect.filePath} · Line {defect.line || defect.lineNumber || 1}
             </span>
           </div>
           <h2 className="text-sm font-semibold text-zinc-100">
-            {defect.errorType || 'Application Runtime Defect'}
+            What went wrong
           </h2>
-          <p className="text-xs text-zinc-400 leading-relaxed max-w-4xl">
-            <strong>Root Cause:</strong> {defect.description || defect.plainEnglishExplanation}
+          <p className="text-xs text-zinc-300 leading-relaxed max-w-4xl">
+            {friendlyExplanation(defect)}
           </p>
-        </div>
-
-        {/* Real Captured Stderr Evidence */}
-        <div className="p-2.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-[10px] text-zinc-400 max-w-sm shrink-0">
-          <div className="text-semantic-rose font-semibold mb-1">Captured Stderr Trace:</div>
-          {traceLines.map((line, i) => (
-            <div key={i} className="text-zinc-500 truncate">
-              {line}
-            </div>
-          ))}
         </div>
       </div>
     </div>

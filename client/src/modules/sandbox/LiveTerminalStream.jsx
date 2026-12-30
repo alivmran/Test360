@@ -22,9 +22,9 @@ export const LiveTerminalStream = ({ logs = [] }) => {
             <div className="w-2.5 h-2.5 rounded-full bg-zinc-700"></div>
             <div className="w-2.5 h-2.5 rounded-full bg-zinc-700"></div>
           </div>
-          <span className="font-mono text-xs text-zinc-400 font-semibold flex items-center space-x-1.5">
-            <Terminal size={13} strokeWidth={1.5} className="text-zinc-500" />
-            <span>Docker Sandbox Stream: /dev/pts/0</span>
+          <span className="text-xs text-zinc-200 font-semibold flex items-center space-x-1.5">
+            <Terminal size={13} className="text-indigo-400" />
+            <span>Live Console Output</span>
           </span>
         </div>
 
@@ -44,7 +44,7 @@ export const LiveTerminalStream = ({ logs = [] }) => {
           <div className="flex items-center space-x-1 text-[10px] font-mono bg-zinc-900 border border-zinc-800 p-0.5 rounded">
             <button
               onClick={() => setStreamFilter('ALL')}
-              className={`px-1.5 py-0.5 rounded transition-colors ${
+              className={`px-2 py-0.5 rounded transition-colors ${
                 streamFilter === 'ALL' ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-500'
               }`}
             >
@@ -52,19 +52,19 @@ export const LiveTerminalStream = ({ logs = [] }) => {
             </button>
             <button
               onClick={() => setStreamFilter('STDOUT')}
-              className={`px-1.5 py-0.5 rounded transition-colors ${
+              className={`px-2 py-0.5 rounded transition-colors ${
                 streamFilter === 'STDOUT' ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-500'
               }`}
             >
-              Stdout
+              Output
             </button>
             <button
               onClick={() => setStreamFilter('STDERR')}
-              className={`px-1.5 py-0.5 rounded transition-colors ${
-                streamFilter === 'STDERR' ? 'bg-semantic-rose/20 text-semantic-rose font-semibold' : 'text-zinc-500'
+              className={`px-2 py-0.5 rounded transition-colors ${
+                streamFilter === 'STDERR' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-zinc-500'
               }`}
             >
-              Stderr
+              Errors
             </button>
           </div>
         </div>
@@ -109,12 +109,12 @@ export const LiveTerminalStream = ({ logs = [] }) => {
       </div>
 
       {/* Status Bar */}
-      <div className="p-2 border-t border-zinc-800 bg-zinc-925 flex items-center justify-between text-[10px] font-mono text-zinc-500 shrink-0">
+      <div className="px-3 py-2 border-t border-zinc-800 bg-zinc-925 flex items-center justify-between text-[11px] text-zinc-400 shrink-0">
         <span className="flex items-center space-x-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-semantic-emerald"></span>
-          <span>Container Session Terminated with Exit Code 1</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${filteredLogs.length > 0 ? 'bg-emerald-400' : 'bg-zinc-600'}`}></span>
+          <span>{filteredLogs.length > 0 ? 'Run log ready' : 'Waiting for test run'}</span>
         </span>
-        <span>{filteredLogs.length} Telemetry Frames Streamed from MongoDB</span>
+        <span>{filteredLogs.length} lines</span>
       </div>
     </div>
   );

@@ -14,6 +14,7 @@ import { AuthPage } from './modules/auth/AuthPage';
 import { apiClient } from './shared/api/apiClient';
 
 const AUTH_TOKEN_KEY = 'test360_auth_token';
+const LAST_REPO_KEY = 'test360_last_repo';
 
 const resolveInitialPublicView = () => {
   const path = window.location.pathname.toLowerCase();
@@ -24,7 +25,7 @@ const resolveInitialPublicView = () => {
 
 export const App = () => {
   const [currentTab, setCurrentTab] = useState('overview');
-  const [selectedRepo, setSelectedRepo] = useState('szabist-se/ecommerce-express-api');
+  const [selectedRepo, setSelectedRepo] = useState(() => localStorage.getItem(LAST_REPO_KEY) || '');
   const [selectedPrNumber, setSelectedPrNumber] = useState(null);
   const [isRerunning, setIsRerunning] = useState(false);
   const [openAddRepoNonce, setOpenAddRepoNonce] = useState(0);
@@ -96,14 +97,21 @@ export const App = () => {
     if (!currentUser) return;
     try {
       const repoRes = await apiClient.getRepositories().catch(() => null);
+      const repoList = repoRes?.repositories || [];
+      setRepositories(repoList);
+
       let activeRepo = selectedRepo;
-      if (repoRes?.repositories?.length) {
-        setRepositories(repoRes.repositories);
-        if (!repoRes.repositories.some((r) => r.fullName === selectedRepo)) {
-          activeRepo = repoRes.repositories[0].fullName;
-          setSelectedRepo(activeRepo);
-        }
+      if (repoList.length > 0 && !repoList.some((r) => r.fullName === activeRepo)) {
+        const stored = localStorage.getItem(LAST_REPO_KEY);
+        activeRepo =
+          stored && repoList.some((r) => r.fullName === stored)
+            ? stored
+            : repoList[0].fullName;
+        setSelectedRepo(activeRepo);
+        localStorage.setItem(LAST_REPO_KEY, activeRepo);
       }
+
+      if (!activeRepo) return;
 
       const prRes = await apiClient
         .getPullRequestRun(activeRepo, selectedPrNumber)
@@ -164,6 +172,7 @@ export const App = () => {
 
   const handleSelectRepo = (repoFullName) => {
     setSelectedRepo(repoFullName);
+    localStorage.setItem(LAST_REPO_KEY, repoFullName);
     setSelectedPrNumber(null);
   };
 
@@ -182,6 +191,7 @@ export const App = () => {
     if (res?.repository) {
       setRepositories((prev) => [res.repository, ...prev]);
       setSelectedRepo(res.repository.fullName);
+      localStorage.setItem(LAST_REPO_KEY, res.repository.fullName);
       setSelectedPrNumber(null);
       await loadData();
     }
@@ -325,6 +335,7 @@ export const App = () => {
         {currentTab === 'sandbox' && (
           <View4Sandbox
             logs={executionLogs}
+            scorecard={prScorecard}
             selfHealingSteps={sandboxTelemetry?.selfHealingIterations || sandboxTelemetry?.selfHealingSteps || []}
             telemetry={sandboxTelemetry || {}}
             onNavigateToStage={setCurrentTab}
@@ -360,7 +371,7 @@ export const App = () => {
           <RepositoriesView
             repositories={repositories}
             selectedRepo={selectedRepo}
-            onSelectRepo={setSelectedRepo}
+            onSelectRepo={handleSelectRepo}
             onCreateRepo={handleCreateRepo}
             onUpdateConfig={handleUpdateConfig}
             onDeleteRepo={handleDeleteRepo}

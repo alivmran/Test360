@@ -392,6 +392,11 @@ process.exit(0);
       }
       const baseline = baselineUnitMap.get(mutant.file);
 
+      // Skip files that cannot even be imported on unmutated baseline (e.g. missing subproject deps)
+      if (baseline.error && Object.keys(baseline.signatures || {}).length === 0) {
+        return null;
+      }
+
       // Inject real AST mutation into isolated temp copy
       fs.writeFileSync(targetAbs, mutant.mutatedFileContent, 'utf8');
       const mutated = await runProbe();
@@ -469,7 +474,7 @@ process.exit(0);
           baselineUnitMap,
           envVars,
         });
-        evaluated.push(res);
+        if (res) evaluated.push(res);
       }
     } finally {
       try {

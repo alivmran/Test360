@@ -9,54 +9,50 @@ export const View5MutationLoad = ({
   onRerunPipeline,
   isRerunning,
 }) => {
-  const killedCount = (mutants || []).filter((m) => m.verdict === 'KILLED').length;
-  const survivedCount = (mutants || []).filter((m) => m.verdict === 'SURVIVED').length;
+  const caughtCount = (mutants || []).filter((m) => m.verdict === 'KILLED').length;
+  const missedCount = (mutants || []).filter((m) => m.verdict === 'SURVIVED').length;
   const total = mutants?.length || 0;
-  const killRate = total > 0 ? ((killedCount / total) * 100).toFixed(1) : '0.0';
+  const catchRate = total > 0 ? Math.round((caughtCount / total) * 100) : 0;
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header & Mutation Summary Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-zinc-800 gap-4">
-        <div>
-          <div className="flex items-center space-x-2 text-xs font-mono text-zinc-500 mb-1">
-            <span>STAGE 7</span>
-            <span>/</span>
-            <span>REAL BABEL AST FAULT INJECTION &amp; CONCURRENCY BENCHMARK</span>
-          </div>
+    <div className="p-6 sm:p-8 space-y-6 max-w-6xl mx-auto">
+      {/* Friendly Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between pb-5 border-b border-zinc-800 gap-4">
+        <div className="max-w-2xl">
           <h1 className="text-xl font-bold tracking-tight text-zinc-50">
-            Mutation Kill Score &amp; Autocannon Load Telemetry
+            Test Quality &amp; API Speed
           </h1>
-          <p className="text-xs text-zinc-400 font-mono mt-1">
-            20-Mutant Blast-Radius Cap &bull; Real @babel/parser Fault Injection &bull; Live Autocannon Metrics
+          <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+            First we stress-test how fast your API responds under heavy traffic. Then we intentionally
+            break small parts of your code (simulated bugs) to check whether your tests actually catch them.
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-3 shrink-0">
           {total === 0 && onRerunPipeline && (
             <button
               type="button"
               onClick={onRerunPipeline}
               disabled={isRerunning}
-              className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center space-x-1.5"
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center space-x-1.5"
             >
               <RotateCw size={13} className={isRerunning ? 'animate-spin' : ''} />
-              <span>{isRerunning ? 'Running checks...' : 'Run Mutation & Load'}</span>
+              <span>{isRerunning ? 'Running checks...' : 'Run Quality & Speed Check'}</span>
             </button>
           )}
 
-          {/* Mutation Score Card */}
-          <div className="flex items-center space-x-3 bg-zinc-925 border border-zinc-800 p-2.5 rounded">
-            <div className="text-right font-mono">
-              <span className="text-[10px] text-zinc-500 block uppercase">Kill Score</span>
-              <span className="text-lg font-bold text-semantic-emerald">
-                {total > 0 ? `${killRate}%` : '—'}
+          {/* Simple Score Card */}
+          <div className="flex items-center space-x-3 bg-zinc-900/70 border border-zinc-800 px-4 py-2.5 rounded-xl">
+            <div className="text-right">
+              <span className="text-[11px] text-zinc-400 block">Bugs Caught</span>
+              <span className="text-lg font-bold text-emerald-400">
+                {total > 0 ? `${catchRate}%` : '—'}
               </span>
             </div>
             <div className="h-8 w-px bg-zinc-800"></div>
-            <div className="text-[11px] font-mono text-zinc-400 space-y-0.5">
-              <div className="text-semantic-emerald font-semibold">{killedCount} Killed</div>
-              <div className="text-semantic-amber">{survivedCount} Survived</div>
+            <div className="text-xs space-y-0.5">
+              <div className="text-emerald-400 font-medium">{caughtCount} caught</div>
+              <div className="text-amber-400">{missedCount} missed</div>
             </div>
           </div>
         </div>

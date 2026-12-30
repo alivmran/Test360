@@ -1,5 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { RotateCw, CheckCircle2, XCircle } from 'lucide-react';
+import { RotateCw, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
+
+const friendlyStepTitle = (step) => {
+  if (step.iteration === 0) return '1. Initial Test Run';
+  if (step.iteration === 1) return '2. Auto-Fix Test Setup';
+  if (step.iteration === 2) return '3. Final Result & Real Bugs';
+  return step.title;
+};
+
+const friendlyBadge = (status) => {
+  if (status === 'passed') return { label: 'Done', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+  if (status === 'repaired') return { label: 'Auto-Fixed', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+  return { label: 'Needs Check', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' };
+};
 
 export const SelfHealingStepper = ({ steps = [], onNavigateToStage }) => {
   const [activeStep, setActiveStep] = useState(0);
@@ -11,88 +24,76 @@ export const SelfHealingStepper = ({ steps = [], onNavigateToStage }) => {
   }, [steps.length]);
 
   return (
-    <div className="p-4 flex-1">
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-xs font-mono font-bold text-zinc-100 uppercase tracking-wide flex items-center space-x-1.5">
-          <RotateCw size={13} strokeWidth={1.5} className="text-semantic-amber" />
-          <span>Closed-Loop Self-Healing Stepper</span>
+    <div className="p-5 flex-1 space-y-3">
+      <div>
+        <h3 className="text-xs font-semibold text-zinc-200 flex items-center space-x-1.5">
+          <RotateCw size={13} className="text-amber-400" />
+          <span>Auto-Retry &amp; Bug Detection Steps</span>
         </h3>
-        <span className="text-[10px] font-mono text-zinc-400">
-          2 Iterations Max
-        </span>
+        <p className="text-[11px] text-zinc-500 mt-0.5">
+          We automatically fix broken test setup (up to 2 tries) so only real code bugs remain.
+        </p>
       </div>
 
       {steps.length === 0 ? (
-        <div className="p-6 text-center text-xs font-mono text-zinc-500 border border-dashed border-zinc-800 rounded">
-          No self-healing trace recorded yet. Click Run Checks to execute live tests.
+        <div className="p-6 text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-lg">
+          No run steps recorded yet. Click <strong className="text-zinc-300">Run Checks</strong> above to start.
         </div>
       ) : (
-        <div className="space-y-3 font-mono text-xs">
+        <div className="space-y-3 text-xs">
           {steps.map((step) => {
             const isSelected = activeStep === step.iteration;
+            const badge = friendlyBadge(step.status);
             return (
               <div
                 key={step.iteration}
                 onClick={() => setActiveStep(step.iteration)}
-                className={`p-3 rounded border cursor-pointer transition-colors ${
+                className={`p-3.5 rounded-lg border cursor-pointer transition-colors ${
                   isSelected
                     ? 'bg-zinc-900 border-zinc-700'
-                    : 'bg-zinc-950/60 border-zinc-800 hover:bg-zinc-900/40'
+                    : 'bg-zinc-900/40 border-zinc-800 hover:bg-zinc-900/70'
                 }`}
               >
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center justify-between mb-1.5 gap-2">
                   <div className="flex items-center space-x-2">
                     {step.status === 'passed' ? (
-                      <CheckCircle2 size={14} className="text-semantic-emerald shrink-0" />
+                      <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
                     ) : step.status === 'repaired' ? (
-                      <RotateCw size={14} className="text-semantic-amber shrink-0" />
+                      <RotateCw size={15} className="text-amber-400 shrink-0" />
                     ) : (
-                      <XCircle size={14} className="text-semantic-rose shrink-0" />
+                      <AlertCircle size={15} className="text-rose-400 shrink-0" />
                     )}
-                    <span className="font-bold text-zinc-200 text-xs">{step.title}</span>
+                    <span className="font-semibold text-zinc-100">{friendlyStepTitle(step)}</span>
                   </div>
-                  <span
-                    className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
-                      step.status === 'passed'
-                        ? 'bg-semantic-emerald/15 text-semantic-emerald border-semantic-emerald/30'
-                        : step.status === 'repaired'
-                        ? 'bg-semantic-amber/15 text-semantic-amber border-semantic-amber/30'
-                        : 'bg-semantic-rose/15 text-semantic-rose border-semantic-rose/30'
-                    }`}
-                  >
-                    {(step.status || 'info').toUpperCase()}
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${badge.cls}`}>
+                    {badge.label}
                   </span>
                 </div>
 
-                <p className="text-[11px] text-zinc-400 mb-2 leading-relaxed">
-                  {step.summary}
-                </p>
-
-                {step.healingActionTaken && (
-                  <div className="p-2 bg-zinc-950 rounded border border-zinc-800/80 text-[10px] text-zinc-400 mb-2">
-                    <strong className="text-zinc-300">Action: </strong>
-                    {step.healingActionTaken}
-                  </div>
-                )}
+                <p className="text-xs text-zinc-400 leading-relaxed">{step.summary}</p>
 
                 {step.isolatedDefect && (
-                  <div className="p-2.5 bg-semantic-rose/10 rounded border border-semantic-rose/25 text-[11px] space-y-1">
-                    <div className="flex items-center justify-between text-semantic-rose font-bold">
-                      <span>Application Defect Confirmed</span>
-                      <span>{step.isolatedDefect.file}:{step.isolatedDefect.line}</span>
+                  <div className="mt-3 p-3 bg-rose-950/20 rounded-lg border border-rose-900/40 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-rose-300">
+                      <span>Real Bug Found</span>
+                      <span className="font-mono text-[11px] text-zinc-300">
+                        {step.isolatedDefect.file}:{step.isolatedDefect.line}
+                      </span>
                     </div>
-                    <p className="text-zinc-300 text-[10px] leading-relaxed">
+                    <p className="text-xs text-zinc-300 leading-relaxed">
                       {step.isolatedDefect.description}
                     </p>
-                    <div className="pt-1.5 flex justify-end">
+                    <div className="pt-1 flex justify-end">
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onNavigateToStage?.('diagnostics-fix');
                         }}
-                        className="text-[10px] font-bold text-semantic-rose hover:underline flex items-center space-x-1"
+                        className="px-3 py-1.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-200 inline-flex items-center space-x-1 transition-colors"
                       >
-                        <span>Open Monaco 1-Click Fix &rarr;</span>
+                        <span>View Suggested Fix</span>
+                        <ArrowRight size={12} />
                       </button>
                     </div>
                   </div>

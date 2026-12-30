@@ -1,11 +1,29 @@
 import React, { useState } from 'react';
-import { Zap } from 'lucide-react';
+import { ShieldCheck, AlertTriangle } from 'lucide-react';
+
+const friendlyCategory = (cat = '') => {
+  const map = {
+    'Condition Removal': 'Removed an if-check',
+    'Operator Inversion': 'Flipped an operator',
+    'Return Value Mutation': 'Changed status code',
+    'Boundary Change': 'Shifted a limit',
+    'Statement Deletion': 'Deleted a line',
+  };
+  return map[cat] || cat || 'Code change';
+};
+
+const friendlyHowCaught = (suite) => {
+  if (!suite) return 'Tests missed this bug';
+  if (/timeout|infinite/i.test(suite)) return 'Caught (blocked infinite hang)';
+  if (/exception/i.test(suite)) return 'Caught (triggered crash)';
+  return suite.replace(/^Unit\/Behavior Probe:\s*/i, 'Caught by ');
+};
 
 export const MutantMatrixTable = ({ mutants = [] }) => {
   const [verdictFilter, setVerdictFilter] = useState('ALL');
 
-  const killedCount = (mutants || []).filter((m) => m.verdict === 'KILLED').length;
-  const survivedCount = (mutants || []).filter((m) => m.verdict === 'SURVIVED').length;
+  const caughtCount = (mutants || []).filter((m) => m.verdict === 'KILLED').length;
+  const missedCount = (mutants || []).filter((m) => m.verdict === 'SURVIVED').length;
 
   const filteredMutants = (mutants || []).filter((m) => {
     if (verdictFilter === 'KILLED') return m.verdict === 'KILLED';
@@ -14,122 +32,108 @@ export const MutantMatrixTable = ({ mutants = [] }) => {
   });
 
   return (
-    <div className="bg-zinc-925 border border-zinc-800 rounded">
-      <div className="p-4 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl overflow-hidden">
+      <div className="p-5 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xs font-mono font-semibold tracking-wide text-zinc-200 uppercase flex items-center space-x-1.5">
-            <Zap size={14} strokeWidth={1.5} className="text-semantic-emerald" />
-            <span>AST Mutation Verification Matrix ({mutants?.length || 0} Sampled Mutants)</span>
+          <h2 className="text-sm font-semibold text-zinc-100 flex items-center space-x-2">
+            <ShieldCheck size={15} className="text-emerald-400" />
+            <span>Simulated Bug Checks ({mutants?.length || 0} tested)</span>
           </h2>
-          <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
-            {mutants?.length > 0
-              ? 'Mutants synthesized via @babel/parser & @babel/generator in blast-radius files'
-              : 'No AST mutants evaluated yet — click Run Checks to run mutation testing'}
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Each row breaks one line of your code temporarily. <strong className="text-emerald-400">Caught</strong> means your tests noticed the bug; <strong className="text-amber-400">Missed</strong> means you could add a stronger test.
           </p>
         </div>
 
-        {/* Filter Pills */}
-        <div className="flex items-center space-x-1.5 text-xs font-mono">
+        {/* Simple Filter Pills */}
+        <div className="flex items-center space-x-1 bg-zinc-950 border border-zinc-800 rounded-lg p-1 text-xs shrink-0">
           <button
             onClick={() => setVerdictFilter('ALL')}
-            className={`px-2.5 py-1 rounded transition-colors ${
-              verdictFilter === 'ALL'
-                ? 'bg-zinc-800 text-zinc-100 font-semibold border border-zinc-700'
-                : 'text-zinc-500 hover:text-zinc-300'
+            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+              verdictFilter === 'ALL' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
             All ({mutants?.length || 0})
           </button>
           <button
             onClick={() => setVerdictFilter('KILLED')}
-            className={`px-2.5 py-1 rounded flex items-center space-x-1 transition-colors ${
-              verdictFilter === 'KILLED'
-                ? 'bg-semantic-emerald/15 text-semantic-emerald font-semibold border border-semantic-emerald/30'
-                : 'text-zinc-500 hover:text-zinc-300'
+            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+              verdictFilter === 'KILLED' ? 'bg-emerald-500/15 text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <span>Killed ({killedCount})</span>
+            Caught ({caughtCount})
           </button>
           <button
             onClick={() => setVerdictFilter('SURVIVED')}
-            className={`px-2.5 py-1 rounded flex items-center space-x-1 transition-colors ${
-              verdictFilter === 'SURVIVED'
-                ? 'bg-semantic-amber/15 text-semantic-amber font-semibold border border-semantic-amber/30'
-                : 'text-zinc-500 hover:text-zinc-300'
+            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+              verdictFilter === 'SURVIVED' ? 'bg-amber-500/15 text-amber-300' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <span>Survived ({survivedCount})</span>
+            Missed ({missedCount})
           </button>
         </div>
       </div>
 
-      {/* Table View */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left font-mono text-xs border-collapse">
-          <thead className="bg-zinc-900/60 border-b border-zinc-800 text-[10px] text-zinc-400 uppercase tracking-wider select-none">
-            <tr>
-              <th className="py-2.5 px-3">Mutant ID</th>
-              <th className="py-2.5 px-3">Target File &amp; Line</th>
-              <th className="py-2.5 px-3">Mutation Category</th>
-              <th className="py-2.5 px-3">Original AST Code &rarr; Mutated AST</th>
-              <th className="py-2.5 px-3">Verdict</th>
-              <th className="py-2.5 px-3">Killing Test Suite</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-800/80">
-            {filteredMutants.map((mutant) => {
-              const isKilled = mutant.verdict === 'KILLED';
-              return (
-                <tr key={mutant.id} className="hover:bg-zinc-900/40 transition-colors">
-                  <td className="py-2.5 px-3 font-bold text-zinc-200 whitespace-nowrap">
-                    {mutant.id}
-                  </td>
-                  <td className="py-2.5 px-3 whitespace-nowrap text-zinc-300 text-[11px]">
-                    <span>{(mutant.file || '').replace('src/', '')}</span>
-                    <span className="text-zinc-500">:{mutant.line}</span>
-                  </td>
-                  <td className="py-2.5 px-3 whitespace-nowrap">
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/60">
-                      {mutant.category}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-3 text-[11px] max-w-sm truncate">
-                    <span className="text-zinc-400 line-through mr-1">{mutant.originalAstCode}</span>
-                    <span className="text-zinc-600">&rarr;</span>
-                    <span className="text-zinc-200 font-semibold ml-1">{mutant.mutatedAstCode}</span>
-                  </td>
-                  <td className="py-2.5 px-3 whitespace-nowrap">
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.2 rounded border ${
-                        isKilled
-                          ? 'bg-semantic-emerald/15 text-semantic-emerald border-semantic-emerald/30'
-                          : 'bg-semantic-amber/15 text-semantic-amber border-semantic-amber/30'
-                      }`}
-                    >
-                      {mutant.verdict}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-3 text-[11px] text-zinc-400 whitespace-nowrap">
-                    {mutant.killingTestSuite ? (
-                      <span className="text-zinc-300">{mutant.killingTestSuite}</span>
-                    ) : (
-                      <span className="text-zinc-500 italic">None (Mutant Survived)</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Footer */}
-      <div className="p-3 border-t border-zinc-800 bg-zinc-925 flex items-center justify-between text-[11px] font-mono text-zinc-500">
-        <span>Showing {filteredMutants.length} of {mutants?.length || 20} sampled mutants</span>
-        <span className="text-zinc-400">
-          Capped at 20 representative mutants to enforce &lt;60s PR feedback SLA
-        </span>
-      </div>
+      {filteredMutants.length === 0 ? (
+        <div className="p-10 text-center text-xs text-zinc-500">
+          {mutants.length === 0
+            ? 'No simulated bug checks run yet. Click Run Checks to test your suite quality.'
+            : 'No items match this filter.'}
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="bg-zinc-950/60 border-b border-zinc-800 text-[11px] text-zinc-400">
+              <tr>
+                <th className="py-3 px-4 font-medium">File &amp; Line</th>
+                <th className="py-3 px-4 font-medium">What We Broke</th>
+                <th className="py-3 px-4 font-medium">Code Change</th>
+                <th className="py-3 px-4 font-medium">Result</th>
+                <th className="py-3 px-4 font-medium">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-800/70">
+              {filteredMutants.map((mutant) => {
+                const isCaught = mutant.verdict === 'KILLED';
+                return (
+                  <tr key={mutant.id} className="hover:bg-zinc-900/60 transition-colors">
+                    <td className="py-3 px-4 font-mono text-[11px] text-zinc-200 whitespace-nowrap">
+                      {mutant.file}
+                      <span className="text-zinc-500">:{mutant.line}</span>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-300 border border-zinc-700/60">
+                        {friendlyCategory(mutant.category)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[11px] max-w-[240px]">
+                      <div className="truncate text-zinc-400" title={`${mutant.originalAstCode} -> ${mutant.mutatedAstCode}`}>
+                        <span className="line-through text-zinc-500">{mutant.originalAstCode}</span>
+                        <span className="mx-1.5 text-zinc-600">&rarr;</span>
+                        <span className="text-zinc-100">{mutant.mutatedAstCode}</span>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                          isCaught
+                            ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                            : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                        }`}
+                      >
+                        {isCaught ? <ShieldCheck size={11} /> : <AlertTriangle size={11} />}
+                        <span>{isCaught ? 'Caught' : 'Missed'}</span>
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-zinc-400 min-w-[180px]">
+                      {friendlyHowCaught(mutant.killingTestSuite)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

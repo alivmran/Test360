@@ -30,9 +30,9 @@ export const SimplifiedHeader = ({
     { id: 'overview', label: 'Overview', icon: GitPullRequest },
     { id: 'ast-graph', label: 'Code Map', icon: Network },
     { id: 'test-spec', label: 'Tests', icon: Layers },
-    { id: 'sandbox', label: 'Sandbox', icon: Box },
-    { id: 'mutation-load', label: 'Mutation', icon: Zap },
-    { id: 'diagnostics-fix', label: 'Diagnostics', icon: ShieldAlert },
+    { id: 'sandbox', label: 'Test Logs', icon: Box },
+    { id: 'mutation-load', label: 'Quality & Speed', icon: Zap },
+    { id: 'diagnostics-fix', label: 'Fix Issues', icon: ShieldAlert },
     { id: 'repositories', label: 'Repos', icon: FolderGit2 },
     { id: 'profile', label: 'Account', icon: User },
   ];

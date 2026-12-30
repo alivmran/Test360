@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity } from 'lucide-react';
+import { Gauge } from 'lucide-react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -18,30 +18,29 @@ export const AutocannonLatencyCharts = ({ metrics = [] }) => {
       : 0;
   const totalRequests = metrics.reduce((sum, m) => sum + (Number(m.totalRequests) || 0), 0);
   const workers = metrics[0]?.connections || 25;
-  const dur = metrics[0]?.durationSec || 4;
 
   return (
-    <div className="bg-zinc-925 border border-zinc-800 rounded p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-zinc-800">
+    <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-zinc-800">
         <div>
-          <h2 className="text-xs font-mono font-semibold tracking-wide text-zinc-200 uppercase flex items-center space-x-1.5">
-            <Activity size={14} strokeWidth={1.5} className="text-zinc-400" />
-            <span>Autocannon Endpoint Latency Percentiles (p90, p95, p99 ms)</span>
+          <h2 className="text-sm font-semibold text-zinc-100 flex items-center space-x-2">
+            <Gauge size={15} className="text-indigo-400" />
+            <span>API Response Speed Under Load</span>
           </h2>
-          <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+          <p className="text-xs text-zinc-400 mt-0.5">
             {metrics.length > 0
-              ? `Real benchmark: ${workers} concurrent workers · ${dur}s per endpoint · ${totalRequests.toLocaleString()} live requests`
-              : 'No Autocannon load benchmark executed yet for this repository.'}
+              ? `Simulated ${workers} users hitting your API at once (${totalRequests.toLocaleString()} live requests). Lower milliseconds is faster.`
+              : 'No speed test run yet for this repository.'}
           </p>
         </div>
-        <span className="text-xs font-mono text-zinc-300 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded">
-          {metrics.length > 0 ? `Avg Throughput: ${avgRps.toLocaleString()} req/sec` : 'Not run yet'}
+        <span className="text-xs font-medium text-zinc-200 bg-zinc-950 border border-zinc-800 px-3 py-1.5 rounded-lg">
+          {metrics.length > 0 ? `${avgRps.toLocaleString()} requests / sec` : 'Not run yet'}
         </span>
       </div>
 
       {metrics.length === 0 ? (
-        <div className="h-44 flex items-center justify-center text-xs font-mono text-zinc-500 border border-dashed border-zinc-800 rounded">
-          Click Run Checks to run a live Autocannon concurrency benchmark and plot latency percentiles.
+        <div className="h-44 flex items-center justify-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-lg">
+          Click <strong className="text-zinc-300 mx-1">Run Checks</strong> to measure live API response speed.
         </div>
       ) : (
         <div className="h-60 w-full">
@@ -51,27 +50,26 @@ export const AutocannonLatencyCharts = ({ metrics = [] }) => {
               <XAxis
                 dataKey="endpoint"
                 stroke="#71717A"
-                tick={{ fill: '#71717A', fontSize: 11, fontFamily: 'JetBrains Mono' }}
+                tick={{ fill: '#A1A1AA', fontSize: 11 }}
               />
               <YAxis
                 stroke="#71717A"
-                tick={{ fill: '#71717A', fontSize: 11, fontFamily: 'JetBrains Mono' }}
-                unit="ms"
+                tick={{ fill: '#A1A1AA', fontSize: 11 }}
+                unit=" ms"
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#121215',
+                  backgroundColor: '#09090B',
                   borderColor: '#27272A',
-                  borderRadius: 4,
-                  fontFamily: 'JetBrains Mono',
-                  fontSize: 11,
+                  borderRadius: 8,
+                  fontSize: 12,
                   color: '#FAFAFA',
                 }}
               />
-              <Legend wrapperStyle={{ fontFamily: 'JetBrains Mono', fontSize: 11, color: '#A1A1AA' }} />
-              <Bar dataKey="p90" name="p90 Latency (ms)" fill="#FAFAFA" radius={[2, 2, 0, 0]} />
-              <Bar dataKey="p95" name="p95/97.5 Latency (ms)" fill="#A1A1AA" radius={[2, 2, 0, 0]} />
-              <Bar dataKey="p99" name="p99 Latency (ms)" fill="#F59E0B" radius={[2, 2, 0, 0]} />
+              <Legend wrapperStyle={{ fontSize: 12, color: '#A1A1AA' }} />
+              <Bar dataKey="p90" name="Typical (90%)" fill="#818CF8" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="p95" name="Slow (95%)" fill="#A1A1AA" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="p99" name="Slowest (99%)" fill="#F59E0B" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
