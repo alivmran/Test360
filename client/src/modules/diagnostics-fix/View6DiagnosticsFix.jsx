@@ -103,6 +103,7 @@ export const View6DiagnosticsFix = ({
           <MonacoDiffSection
             originalCode={activeOrig}
             repairedCode={activeRepaired}
+            problemLines={activeDefect.problemLines || []}
             defectFile={activeDefect.file || activeDefect.filePath}
             repository={repository}
             prNumber={prNumber}

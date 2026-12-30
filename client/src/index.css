@@ -30,7 +30,14 @@
   background-color: transparent !important;
 }
 
-/* Crisp green highlight for newly added fix lines in split Monaco Editor */
+/* Crisp red highlight for buggy lines in Current Code & green highlight for fix lines in Suggested Fix */
+.test360-problem-line {
+  background-color: rgba(244, 63, 94, 0.18) !important;
+}
+.test360-problem-gutter {
+  border-left: 3px solid #F43F5E;
+  margin-left: 2px;
+}
 .test360-added-line {
   background-color: rgba(16, 185, 129, 0.16) !important;
 }

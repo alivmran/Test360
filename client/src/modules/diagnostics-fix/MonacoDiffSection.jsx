@@ -29,6 +29,7 @@ function findAddedLineNumbers(original = '', modified = '') {
 export const MonacoDiffSection = ({
   originalCode,
   repairedCode,
+  problemLines = [],
   defectFile = '',
   repository = '',
   prNumber = 1,
@@ -41,36 +42,67 @@ export const MonacoDiffSection = ({
   const [applyError, setApplyError] = useState('');
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState('split'); // 'split' | 'inline'
+  const originalEditorRef = useRef(null);
   const modifiedEditorRef = useRef(null);
   const monacoRef = useRef(null);
-  const decorationsRef = useRef([]);
+  const origDecorationsRef = useRef([]);
+  const modDecorationsRef = useRef([]);
 
   useEffect(() => {
     setAppliedInfo(null);
     setApplyError('');
   }, [defectFile, repository, prNumber, repairedCode]);
 
-  const applyAddedLineHighlights = () => {
-    const ed = modifiedEditorRef.current;
+  const applyHighlights = () => {
     const monaco = monacoRef.current;
-    if (!ed || !monaco || viewMode !== 'split') return;
+    if (!monaco || viewMode !== 'split') return;
+
+    const origEd = originalEditorRef.current;
+    const modEd = modifiedEditorRef.current;
     const addedLines = findAddedLineNumbers(originalCode, repairedCode);
-    decorationsRef.current = ed.deltaDecorations(
-      decorationsRef.current,
-      addedLines.map((ln) => ({
-        range: new monaco.Range(ln, 1, ln, 1),
-        options: {
-          isWholeLine: true,
-          className: 'test360-added-line',
-          linesDecorationsClassName: 'test360-added-gutter',
-        },
-      }))
-    );
+    const removedOrChanged = findAddedLineNumbers(repairedCode, originalCode);
+    const redLines = [...new Set([...(problemLines || []), ...removedOrChanged])].filter((n) => n > 0).sort((a, b) => a - b);
+
+    if (origEd) {
+      origDecorationsRef.current = origEd.deltaDecorations(
+        origDecorationsRef.current,
+        redLines.map((ln) => ({
+          range: new monaco.Range(ln, 1, ln, 1),
+          options: {
+            isWholeLine: true,
+            className: 'test360-problem-line',
+            linesDecorationsClassName: 'test360-problem-gutter',
+          },
+        }))
+      );
+      if (redLines.length > 0) origEd.revealLineInCenter(redLines[0]);
+    }
+
+    if (modEd) {
+      modDecorationsRef.current = modEd.deltaDecorations(
+        modDecorationsRef.current,
+        addedLines.map((ln) => ({
+          range: new monaco.Range(ln, 1, ln, 1),
+          options: {
+            isWholeLine: true,
+            className: 'test360-added-line',
+            linesDecorationsClassName: 'test360-added-gutter',
+          },
+        }))
+      );
+      if (addedLines.length > 0) {
+        const focusLine =
+          (redLines.length > 0 && addedLines.find((ln) => ln >= redLines[0] - 2)) ||
+          addedLines.find((ln) => ln > 3) ||
+          addedLines[0];
+        modEd.revealLineInCenter(focusLine);
+      }
+    }
   };
 
   useEffect(() => {
-    applyAddedLineHighlights();
-  }, [originalCode, repairedCode, viewMode]);
+    applyHighlights();
+  }, [originalCode, repairedCode, JSON.stringify(problemLines), viewMode]);
 
   const handleCopyCode = () => {
     const latest = modifiedEditorRef.current?.getValue?.() || repairedCode || '';
@@ -116,12 +148,12 @@ export const MonacoDiffSection = ({
     <div className="flex-1 flex flex-col overflow-hidden">
       {/* Clean Header Bar */}
       <div className="grid grid-cols-2 bg-zinc-900/90 border-b border-zinc-800 shrink-0 select-none">
-        <div className="px-4 py-2 border-r border-zinc-800 text-xs text-zinc-300 font-medium flex items-center justify-between">
+        <div className="px-4 py-2 border-r border-zinc-800 text-xs text-rose-300 font-medium flex items-center justify-between">
           <span>Current Code ({defectFile || `PR #${prNumber}`})</span>
-          <span className="text-[11px] text-zinc-500">Original file</span>
+          <span className="text-[11px] text-rose-400/90">Red = issue found</span>
         </div>
         <div className="px-4 py-2 text-xs text-emerald-300 font-medium flex items-center justify-between gap-2">
-          <span>Suggested Fix (Editable) · Green = added lines</span>
+          <span>Suggested Fix (Editable) · Green = fix</span>
           <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded p-0.5 text-[11px]">
             <button
               type="button"
@@ -145,13 +177,18 @@ export const MonacoDiffSection = ({
       <div className="flex-1 relative bg-zinc-950 min-h-0">
         {viewMode === 'split' ? (
           <div className="grid grid-cols-2 h-full w-full">
-            {/* Left: Continuous Read-Only Original Code (Zero alignment gaps or boxes!) */}
+            {/* Left: Continuous Read-Only Original Code with RED highlights on issue lines */}
             <div className="h-full border-r border-zinc-800 min-w-0">
               <Editor
                 height="100%"
                 value={originalCode}
                 language="javascript"
                 theme="vs-dark"
+                onMount={(editor, monaco) => {
+                  originalEditorRef.current = editor;
+                  monacoRef.current = monaco;
+                  applyHighlights();
+                }}
                 options={{
                   ...commonEditorOptions,
                   readOnly: true,
@@ -159,7 +196,7 @@ export const MonacoDiffSection = ({
               />
             </div>
 
-            {/* Right: Editable Suggested Fix with Green Highlights on Added Lines */}
+            {/* Right: Editable Suggested Fix with GREEN highlights on fix lines */}
             <div className="h-full min-w-0">
               <Editor
                 height="100%"
@@ -169,7 +206,7 @@ export const MonacoDiffSection = ({
                 onMount={(editor, monaco) => {
                   modifiedEditorRef.current = editor;
                   monacoRef.current = monaco;
-                  applyAddedLineHighlights();
+                  applyHighlights();
                 }}
                 options={{
                   ...commonEditorOptions,

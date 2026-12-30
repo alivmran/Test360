@@ -80,16 +80,24 @@ const runCommand = (cmd, args, cwd, timeoutMs = 60000) =>
 
 /**
  * Synthesizes a concrete, safe JavaScript repair patch for a genuinely failing target file
- * so the Monaco Diff Editor always displays a real, compilable diff against the actual file.
+ * and returns exact 1-indexed `problemLines` in originalCode for red highlighting.
  */
 export function synthesizeDeterministicPatch(originalCode, defect) {
-  if (!originalCode) return { code: '', changeSummary: '' };
+  if (!originalCode) return { code: '', changeSummary: '', problemLines: [], firstProblemLine: 1 };
   let patched = originalCode;
   const changes = [];
+  const problemLinesSet = new Set();
+  const origLines = originalCode.replace(/\r\n/g, '\n').split('\n');
   const isCjs = /\brequire\s*\(/.test(originalCode) && !/^\s*import\s+/m.test(originalCode);
 
+  const markMatchingOrigLines = (regex) => {
+    origLines.forEach((line, idx) => {
+      if (regex.test(line)) problemLinesSet.add(idx + 1);
+    });
+  };
+
   const ensureMongooseImport = () => {
-    if (/mongoose/.test(patched)) return;
+    if (/\bmongoose\b/.test(patched)) return;
     if (isCjs) {
       patched = `const mongoose = require('mongoose');\n` + patched;
     } else if (/^\s*import\s+/m.test(patched)) {
@@ -99,29 +107,50 @@ export function synthesizeDeterministicPatch(originalCode, defect) {
 
   // Guard 1: ObjectId cast protection before findById / findByIdAndUpdate / findByIdAndDelete / find({ *Id: req.params.* })
   const hasCastIssue =
-    /CastError|Cast to ObjectId|ObjectId/i.test(`${defect?.description || ''} ${defect?.stderrSnippet || ''}`) ||
-    /findById/.test(originalCode);
+    /CastError|Cast to ObjectId|ObjectId|HTTP 500/i.test(`${defect?.description || ''} ${defect?.stderrSnippet || ''}`) ||
+    /findById(?:AndUpdate|AndDelete)?\s*\(/.test(originalCode);
   if (hasCastIssue && !/isValidObjectId|Types\.ObjectId\.isValid/.test(patched)) {
     if (/findById(?:AndUpdate|AndDelete)?\(\s*req\.params\.(\w+)/.test(patched)) {
+      markMatchingOrigLines(/findById(?:AndUpdate|AndDelete)?\(\s*req\.params\.\w+/);
       ensureMongooseImport();
       patched = patched.replace(
         /(const\s+\w+\s*=\s*await\s+\w+\.findById(?:AndUpdate|AndDelete)?\(\s*req\.params\.(\w+))/g,
         `if (!mongoose.Types.ObjectId.isValid(req.params.$2)) {\n    return res.status(400).json({ error: 'Invalid $2 format' });\n  }\n  $1`
       );
-      changes.push('Added ObjectId format validation (returns HTTP 400 instead of crashing with CastError)');
+      changes.push('Added ObjectId validation before database lookup (returns HTTP 400 instead of 500)');
+    } else if (/const\s*\{\s*(\w+)\s*\}\s*=\s*req\.params[\s\S]{0,120}?findById(?:AndUpdate|AndDelete)?\(\s*\1\s*\)/.test(patched)) {
+      markMatchingOrigLines(/findById(?:AndUpdate|AndDelete)?\(\s*\w+\s*\)/);
+      ensureMongooseImport();
+      patched = patched.replace(
+        /(const\s+\w+\s*=\s*await\s+\w+\.findById(?:AndUpdate|AndDelete)?\(\s*(\w+)\s*\))/g,
+        `if (!mongoose.Types.ObjectId.isValid($2)) {\n            return res.status(400).json({ error: 'Invalid $2 format' });\n        }\n        $1`
+      );
+      changes.push('Added ObjectId validation before findById lookup (prevents HTTP 500 CastError)');
     } else if (/\.find(?:One)?\(\s*\{\s*\w+:\s*req\.params\.(\w+)/.test(patched)) {
+      markMatchingOrigLines(/\.find(?:One)?\(\s*\{\s*\w+:\s*req\.params\.\w+/);
       ensureMongooseImport();
       patched = patched.replace(
         /(const\s+\w+\s*=\s*await\s+\w+\.find(?:One)?\(\s*\{\s*\w+:\s*req\.params\.(\w+))/g,
         `if (!mongoose.Types.ObjectId.isValid(req.params.$2)) {\n    return res.status(400).json({ error: 'Invalid $2 format' });\n  }\n  $1`
       );
-      changes.push('Added ObjectId format check on route parameter before querying MongoDB (prevents CastError crash)');
+      changes.push('Added ObjectId format check on route parameter before querying MongoDB');
     }
   }
 
-  // Guard 2: Negative/zero quantity & try/catch error isolation in inventory/order handlers
+  // Guard 2: Unsafe req.user.<prop> dereference causing HTTP 500 when unauthenticated
+  if (/const\s+\w+\s*=\s*req\.user\.\w+\s*;/.test(patched) && !/if\s*\(\s*!req\.user/.test(patched)) {
+    markMatchingOrigLines(/const\s+\w+\s*=\s*req\.user\.\w+\s*;/);
+    patched = patched.replace(
+      /(const\s+\w+\s*=\s*req\.user\.\w+\s*;)/g,
+      `if (!req.user) {\n            return res.status(401).json({ error: 'Authentication required' });\n        }\n        $1`
+    );
+    changes.push('Added req.user null-guard returning HTTP 401 instead of crashing with HTTP 500');
+  }
+
+  // Guard 3: Negative/zero quantity & try/catch error isolation in inventory/order handlers
   if (/Insufficient inventory|quantity|stockCount/i.test(originalCode)) {
     if (/product\.stockCount\s*-=\s*item\.quantity/.test(patched) && !/item\.quantity\s*<=\s*0/.test(patched)) {
+      markMatchingOrigLines(/product\.stockCount\s*-=\s*item\.quantity/);
       patched = patched.replace(
         /(for\s*\(\s*const\s+item\s+of\s+items\s*\)\s*\{)/,
         `$1\n    if (!item || typeof item.quantity !== 'number' || item.quantity <= 0) {\n      const err = new Error('Invalid item quantity: must be greater than zero');\n      err.status = 400;\n      throw err;\n    }`
@@ -129,6 +158,7 @@ export function synthesizeDeterministicPatch(originalCode, defect) {
       changes.push('Added positive quantity check (item.quantity > 0) before deducting stock');
     }
     if (/await\s+reserveInventory\(items\);/.test(patched) && !/try\s*\{[\s\S]*reserveInventory/.test(patched)) {
+      markMatchingOrigLines(/await\s+reserveInventory\(items\);/);
       patched = patched.replace(
         /await\s+reserveInventory\(items\);\s*\n\s*const\s+newOrder\s*=\s*await\s+Order\.create\(\{ items, discountCode \}\);\s*\n\s*res\.status\(201\)\.json\(newOrder\);/,
         `try {\n    await reserveInventory(items);\n    const newOrder = await Order.create({ items, discountCode });\n    return res.status(201).json(newOrder);\n  } catch (err) {\n    return res.status(err.status || 400).json({ error: err.message || 'Order validation failed' });\n  }`
@@ -137,13 +167,14 @@ export function synthesizeDeterministicPatch(originalCode, defect) {
     }
   }
 
-  // Guard 3: Negative/boundary numeric validation guard (e.g. score < 0 or boundary_min_minus_one)
+  // Guard 4: Negative/boundary numeric validation guard (e.g. score < 0 or boundary_min_minus_one)
   if (/boundary_min|negative|returned HTTP 200 instead of expected 400/i.test(defect?.description || '')) {
     const destructMatch = patched.match(/const\s*\{([^}]+)\}\s*=\s*req\.body\s*;/);
     if (destructMatch) {
       const fields = destructMatch[1].split(',').map((s) => s.trim().split(/[:=]/)[0].trim());
       const numField = fields.find((f) => /score|qty|quantity|amount|price|fee|count|total|limit|age|marks/i.test(f));
       if (numField && !new RegExp(`${numField}\\s*<\\s*0`).test(patched)) {
+        markMatchingOrigLines(new RegExp(`\\b${numField}\\b.*===\\s*undefined|const\\s*\\{[^}]*\\b${numField}\\b[^}]*\\}\\s*=\\s*req\\.body`));
         patched = patched.replace(
           destructMatch[0],
           `${destructMatch[0]}\n  if (typeof ${numField} !== 'number' || Number.isNaN(${numField}) || ${numField} < 0) {\n    return res.status(400).json({ error: 'Invalid ${numField}: must be a non-negative number' });\n  }`
@@ -153,23 +184,15 @@ export function synthesizeDeterministicPatch(originalCode, defect) {
     }
   }
 
-  // Guard 4: Generic validation guard if no pattern matched
-  if (patched === originalCode) {
-    patched = originalCode.replace(
-      /(router\.(?:post|put|patch)\([^,]+,\s*(?:async\s*)?\(req,\s*res\)\s*=>\s*\{)/,
-      `$1\n  if (!req.body || Object.keys(req.body).length === 0) {\n    return res.status(400).json({ error: 'Request body cannot be empty' });\n  }`
-    );
-    if (patched !== originalCode) {
-      changes.push('Added non-empty request body check returning HTTP 400');
-    }
-  }
-
+  const problemLines = [...problemLinesSet].sort((a, b) => a - b);
   return {
     code: patched,
     changeSummary:
       changes.length > 0
         ? changes.join(' · ')
-        : 'Review and edit the suggested fix on the right before saving.',
+        : '',
+    problemLines,
+    firstProblemLine: problemLines[0] || defect?.line || 1,
   };
 }
 

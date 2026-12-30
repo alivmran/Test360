@@ -20,8 +20,17 @@ function resolveWorkspaceRoot(repository, repoDoc) {
 
 function hydrateDefect(d, run) {
   const originalCode = d.originalCode || '';
+  const desc = d.description || '';
+
+  // Skip environment/missing-package errors (not a bug inside the file's code)
+  if (/Cannot find package|Cannot find module/i.test(desc)) {
+    return null;
+  }
+
+  const synth = originalCode ? synthesizeDeterministicPatch(originalCode, d) : { code: '', changeSummary: '', problemLines: [], firstProblemLine: 1 };
   let repairedCode = d.repairedCode || '';
-  let changeSummary = d.changeSummary || '';
+  let changeSummary = d.changeSummary || synth.changeSummary || '';
+  const problemLines = synth.problemLines || [];
 
   const needsFreshPatch =
     originalCode &&
@@ -30,11 +39,12 @@ function hydrateDefect(d, run) {
       repairedCode.startsWith('// Test360 AI Suggested Repair Patch'));
 
   if (needsFreshPatch) {
-    const synth = synthesizeDeterministicPatch(originalCode, d);
     repairedCode = synth.code;
-    changeSummary = synth.changeSummary;
-  } else if (originalCode && !changeSummary) {
-    changeSummary = synthesizeDeterministicPatch(originalCode, d).changeSummary;
+  }
+
+  // Only list files that actually have a real concrete code fix (never show identical left/right code!)
+  if (!originalCode || !repairedCode || repairedCode === originalCode) {
+    return null;
   }
 
   return {
@@ -42,12 +52,13 @@ function hydrateDefect(d, run) {
     prNumber: run.prNumber,
     filePath: d.file,
     file: d.file,
-    lineNumber: d.line || 1,
-    line: d.line || 1,
+    lineNumber: synth.firstProblemLine || d.line || 1,
+    line: synth.firstProblemLine || d.line || 1,
+    problemLines,
     errorType: d.errorType || 'Application Runtime Defect',
-    plainEnglishExplanation: d.description || '',
-    description: d.description || '',
-    stderrSnippet: d.stderrSnippet || d.description || '',
+    plainEnglishExplanation: desc,
+    description: desc,
+    stderrSnippet: d.stderrSnippet || desc,
     originalCode,
     repairedCode,
     changeSummary,
@@ -69,15 +80,21 @@ export class DiagnosticsService {
     // 1. Primary saved isolatedDefects array
     for (const d of run.isolatedDefects || []) {
       if (d?.file && !seen.has(d.file)) {
-        seen.add(d.file);
-        result.push(hydrateDefect(d, run));
+        const hydrated = hydrateDefect(d, run);
+        if (hydrated) {
+          seen.add(d.file);
+          result.push(hydrated);
+        }
       }
     }
 
     // 2. Fallback to single isolatedDefect
     if (run.isolatedDefect?.file && !seen.has(run.isolatedDefect.file)) {
-      seen.add(run.isolatedDefect.file);
-      result.push(hydrateDefect(run.isolatedDefect, run));
+      const hydrated = hydrateDefect(run.isolatedDefect, run);
+      if (hydrated) {
+        seen.add(run.isolatedDefect.file);
+        result.push(hydrated);
+      }
     }
 
     // 3. Also surface any other failing files from Unit / API test cases on cached workspace
@@ -107,9 +124,12 @@ export class DiagnosticsService {
         if (seen.has(cand.file)) continue;
         const abs = path.resolve(wsRoot, cand.file);
         if (!abs.startsWith(path.resolve(wsRoot)) || !fs.existsSync(abs)) continue;
-        seen.add(cand.file);
         const originalCode = fs.readFileSync(abs, 'utf8');
-        result.push(hydrateDefect({ ...cand, originalCode }, run));
+        const hydrated = hydrateDefect({ ...cand, originalCode }, run);
+        if (hydrated) {
+          seen.add(cand.file);
+          result.push(hydrated);
+        }
       }
     }
 
